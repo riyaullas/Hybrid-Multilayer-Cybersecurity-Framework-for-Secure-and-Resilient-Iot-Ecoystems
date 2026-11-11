@@ -9,6 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from sqlalchemy import desc, func
+from sqlalchemy.exc import IntegrityError
 from .database import Base, engine, get_db
 from .models import User, Device, Event, Incident, Challenge, Firmware, Audit, AppSetting
 from .security import hash_password, verify_password, create_token, decode_token, new_device_keypair, sign_payload, verify_signature
@@ -333,11 +334,28 @@ def available_devices(db:Session=Depends(get_db), user:User=Depends(current_user
 @app.post('/api/v1/devices')
 def add_device(body:DeviceIn, db:Session=Depends(get_db), user:User=Depends(current_user)):
     if user.role!='administrator': raise HTTPException(403,'Administrator role required')
-    if db.query(Device).filter_by(device_id=body.device_id).first(): raise HTTPException(409,'Device ID already exists')
-    private,pub,fp=new_device_keypair(); d=Device(**body.model_dump(),public_key_pem=pub,key_fingerprint=fp); db.add(d)
-    with open(key_path(body.device_id),'w') as f: f.write(private)
-    os.chmod(key_path(body.device_id),0o600)
-    audit(db,user.username,'device.register',body.device_id,metadata={'key_fingerprint':fp}); db.commit(); return device_dict(d)
+    catalog=_catalog_or_503(); did=device_catalog.normalize_id(body.device_id)
+    if did in catalog['excluded']: raise HTTPException(422,'Device ID is excluded: '+catalog['excluded'][did]['reason'])
+    entry=catalog['entities'].get(did)
+    if not entry: raise HTTPException(422,f"Device ID '{body.device_id}' is not in the device dataset ({catalog['dataset']})")
+    if db.query(Device).filter(func.lower(Device.device_id)==did).first(): raise HTTPException(409,'Device ID is already registered')
+    values=body.model_dump(); values['device_id']=did
+    # The dataset is the source of truth for the network address when it has exactly one.
+    if entry['ip_address']: values['ip_address']=entry['ip_address']
+    elif values['ip_address'] not in entry['ip_addresses']: raise HTTPException(422,'IP address must be one recorded for this device in the dataset')
+    private,pub,fp=new_device_keypair(); d=Device(**values,public_key_pem=pub,key_fingerprint=fp); db.add(d)
+    try: db.flush()  # the unique index on devices.device_id rejects a concurrent duplicate here
+    except IntegrityError:
+        db.rollback(); audit(db,user.username,'device.register',did,'failure',{'reason':'duplicate'}); db.commit()
+        raise HTTPException(409,'Device ID is already registered')
+    path=key_path(did)
+    with open(path,'w') as f: f.write(private)
+    os.chmod(path,0o600)
+    audit(db,user.username,'device.register',did,metadata={'key_fingerprint':fp,'source':'dataset','dataset':catalog['dataset']})
+    try: db.commit()
+    except IntegrityError:
+        db.rollback(); os.remove(path); raise HTTPException(409,'Device ID is already registered')
+    return device_dict(d)
 @app.get('/api/v1/devices/{device_id}')
 def get_device(device_id:str, db:Session=Depends(get_db), user:User=Depends(current_user)):
     d=db.query(Device).filter_by(device_id=device_id).first()
