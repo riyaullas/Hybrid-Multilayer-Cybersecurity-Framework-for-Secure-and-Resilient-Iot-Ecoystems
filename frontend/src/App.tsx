@@ -615,25 +615,43 @@ function Devices({ role }: { role: string }) {
     `/devices?search=${encodeURIComponent(search)}&risk=${encodeURIComponent(risk)}`,
     refresh
   );
+  // Device IDs come from the backend's dataset catalogue (MAC addresses in datasets/my_data.csv).
+  const catalog = useApi<AnyObj>('/devices/available', refresh);
+  const availableIds: AnyObj[] = catalog.data?.items || [];
+  const [idQuery, setIdQuery] = useState('');
   const [form, setForm] = useState({
-    device_id: 'SIM-006',
+    device_id: '',
     name: 'New simulated sensor',
     device_type: 'Wearable sensor',
     manufacturer: 'Synthetic Vendor',
     firmware_version: '1.0.0',
-    ip_address: '192.0.2.16',
+    ip_address: '',
     location: 'Simulated Ward B'
   });
+  const selected = availableIds.find(i => i.device_id === form.device_id);
+
+  function chooseId(value: string) {
+    setIdQuery(value);
+    const match = availableIds.find(i => i.device_id === value.trim().toLowerCase());
+    setForm({ ...form, device_id: match?.device_id || '', ip_address: match?.ip_address || '' });
+  }
 
   async function add(e: any) {
     e.preventDefault();
+    if (!selected) {
+      setMsg('Select an available Device ID from the dataset list.');
+      return;
+    }
     try {
       await api('/devices', { method: 'POST', body: JSON.stringify(form) });
       setShow(false);
-      setMsg('Device registered with a simulated RSA key pair.');
+      setMsg(`Device ${form.device_id} registered with a simulated RSA key pair.`);
+      setIdQuery('');
+      setForm({ ...form, device_id: '', ip_address: '' });
       setRefresh(refresh + 1);
     } catch (ex: any) {
       setMsg(ex.message);
+      setRefresh(refresh + 1);
     }
   }
 
@@ -686,13 +704,65 @@ function Devices({ role }: { role: string }) {
       {show && (
         <Section title="Register simulated device">
           <form className="device-form" onSubmit={add}>
-            {Object.entries(form).map(([k, v]) => (
-              <label key={k}>
-                {k.replaceAll('_', ' ')}
-                <input value={v} onChange={e => setForm({ ...form, [k]: e.target.value })} required />
-              </label>
-            ))}
-            <button className="primary">Create device</button>
+            <label>
+              Select Device ID
+              <input
+                list="dataset-device-ids"
+                value={idQuery}
+                onChange={e => chooseId(e.target.value)}
+                placeholder={catalog.loading ? 'Loading dataset IDs…' : 'Search MAC address…'}
+                disabled={catalog.loading || !!catalog.error || !availableIds.length}
+                required
+              />
+              <datalist id="dataset-device-ids">
+                {availableIds.map(i => (
+                  <option key={i.device_id} value={i.device_id}>
+                    {`${i.roles.join(', ')} · ${i.ip_address || i.ip_addresses.join(', ')}`}
+                  </option>
+                ))}
+              </datalist>
+            </label>
+            <label>
+              ip address (from dataset)
+              <input value={form.ip_address} placeholder="Filled from dataset" readOnly required />
+            </label>
+            {Object.entries(form)
+              .filter(([k]) => k !== 'device_id' && k !== 'ip_address')
+              .map(([k, v]) => (
+                <label key={k}>
+                  {k.replaceAll('_', ' ')}
+                  <input value={v} onChange={e => setForm({ ...form, [k]: e.target.value })} required />
+                </label>
+              ))}
+            <div className="notice" style={{ gridColumn: '1 / -1', marginBottom: 0, display: 'block' }}>
+              {catalog.error ? (
+                <>
+                  <b>Dataset unavailable</b> {catalog.error}
+                </>
+              ) : catalog.loading ? (
+                'Loading device IDs from the dataset…'
+              ) : !availableIds.length ? (
+                <>
+                  <b>No unregistered device IDs</b> Every eligible ID in {catalog.data?.dataset} is already registered.
+                </>
+              ) : selected ? (
+                <>
+                  <b>Dataset record · {selected.device_id}</b>
+                  {selected.roles.join(', ')} · IP {selected.ip_address || selected.ip_addresses.join(', ')} ·{' '}
+                  {selected.record_count.toLocaleString()} flow records ·{' '}
+                  {Object.entries(selected.traffic_categories)
+                    .map(([c, n]) => `${c}: ${Number(n).toLocaleString()}`)
+                    .join(', ')}
+                  . Type, manufacturer, firmware and location are not in the dataset — complete them above.
+                </>
+              ) : (
+                <>
+                  <b>{availableIds.length} available</b> device ID{availableIds.length === 1 ? '' : 's'} (MAC addresses) from{' '}
+                  {catalog.data?.dataset}; already registered and attacker-only MACs are excluded.
+                </>
+              )}
+            </div>
+            <button className="primary" disabled={!selected}>Create device</button>
           </form>
         </Section>
       )}
