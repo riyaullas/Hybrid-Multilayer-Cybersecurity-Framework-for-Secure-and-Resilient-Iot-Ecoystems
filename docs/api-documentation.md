@@ -12,7 +12,8 @@ Most `/api/v1` endpoints require `Authorization: Bearer <access_token>`.
 | POST | `/api/v1/auth/login` | Public | Verify credentials and issue JWT |
 | GET | `/api/v1/auth/me` | Authenticated | Current user |
 | GET | `/api/v1/dashboard` | Authenticated | Persisted aggregates and recent records |
-| GET/POST | `/api/v1/devices` | Authenticated / administrator for create | List/filter and register devices |
+| GET/POST | `/api/v1/devices` | Authenticated / administrator for create | List/filter devices; register a device whose ID comes from the device dataset (unknown IDs return 422, already-registered IDs return 409) |
+| GET | `/api/v1/devices/available` | Authenticated | Device IDs from `datasets/my_data.csv` that are not yet registered, with their dataset attributes |
 | GET | `/api/v1/devices/{device_id}` | Authenticated | Device and recent event details |
 | POST | `/api/v1/authentication/{device_id}/challenge` | Authenticated | Create expiring challenge |
 | POST | `/api/v1/authentication/{device_id}/simulate-sign?nonce=...` | Authenticated | Local educational signature simulation |

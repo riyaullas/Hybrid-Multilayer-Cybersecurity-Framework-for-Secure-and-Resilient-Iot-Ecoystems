@@ -95,6 +95,7 @@ The training/evaluation script writes a reproducible JSON summary to `data/gener
 | `/api/v1/auth/*` | Registration, login, current user |
 | `/api/v1/dashboard` | Persisted dashboard aggregates |
 | `/api/v1/devices` | Device inventory and state |
+| `/api/v1/devices/available` | Unregistered device IDs from the device dataset |
 | `/api/v1/authentication/*` | RSA-PSS challenge-response |
 | `/api/v1/analysis/behavior*` | Isolation Forest inference/evaluation |
 | `/api/v1/simulations/{scenario}` | Reproducible security scenarios |
@@ -109,6 +110,18 @@ The training/evaluation script writes a reproducible JSON summary to `data/gener
 | `/api/v1/image-detection/predict` | CNN classification of an uploaded 8×8 traffic image |
 
 All API data are authenticated except health/readiness and registration/login. Interactive API docs provide request/response schemas.
+
+## Dataset-based device registration
+
+Device IDs are not typed in by hand. The **Register device** form in **Device Inventory** offers a searchable **Select Device ID** list that the backend builds from `datasets/my_data.csv`:
+
+- The dataset has no dedicated device-ID column, so each distinct MAC address in `SrcMac`/`DstMac` is one device and its MAC address (lower case, colon-separated) is the Device ID.
+- The IP address is taken from the dataset. Device type, manufacturer, firmware version and location are not in the dataset and are entered by the administrator.
+- A MAC address whose records are all labelled attack traffic is the attacker host in the capture and is not offered.
+- IDs that are already registered are removed from the list. The backend rejects IDs that are not in the dataset (422) and already-registered IDs (409); the unique index on `devices.device_id` also rejects simultaneous duplicate registrations.
+- Devices registered before this change (for example `SIM-006`) are kept unchanged.
+
+Device signing keys for MAC-based IDs are stored in `backend/device_keys/` with `:` replaced by `-` in the file name.
 
 ## Network-traffic detection (Random Forest module)
 
