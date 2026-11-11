@@ -22,6 +22,9 @@ DEFAULT_FRONTEND_ORIGINS=','.join(f'http://{host}:{port}' for host in ('localhos
 origins=[o.strip() for o in os.getenv('FRONTEND_ORIGINS',DEFAULT_FRONTEND_ORIGINS).split(',') if o.strip()]
 app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=True, allow_methods=['*'], allow_headers=['*'])
 KEY_DIR=os.path.join(os.path.dirname(__file__),'..','device_keys'); os.makedirs(KEY_DIR,exist_ok=True)
+def key_path(device_id):
+    # Dataset IDs are MAC addresses; ':' is not valid in Windows file names. Existing IDs (e.g. SIM-006) map unchanged.
+    return os.path.join(KEY_DIR,device_id.replace(':','-')+'.pem')
 DEFAULT_SETTINGS={
     'risk_weights':{'authentication':25,'behavior':20,'communication':20,'credentials':15,'firmware':20},
     'communication':{'latency_ms':120,'jitter_ms':35,'packet_loss_pct':5,'reconnects':8},
@@ -319,8 +322,8 @@ def add_device(body:DeviceIn, db:Session=Depends(get_db), user:User=Depends(curr
     if user.role!='administrator': raise HTTPException(403,'Administrator role required')
     if db.query(Device).filter_by(device_id=body.device_id).first(): raise HTTPException(409,'Device ID already exists')
     private,pub,fp=new_device_keypair(); d=Device(**body.model_dump(),public_key_pem=pub,key_fingerprint=fp); db.add(d)
-    with open(os.path.join(KEY_DIR,body.device_id+'.pem'),'w') as f: f.write(private)
-    os.chmod(os.path.join(KEY_DIR,body.device_id+'.pem'),0o600)
+    with open(key_path(body.device_id),'w') as f: f.write(private)
+    os.chmod(key_path(body.device_id),0o600)
     audit(db,user.username,'device.register',body.device_id,metadata={'key_fingerprint':fp}); db.commit(); return device_dict(d)
 @app.get('/api/v1/devices/{device_id}')
 def get_device(device_id:str, db:Session=Depends(get_db), user:User=Depends(current_user)):
@@ -346,7 +349,7 @@ def challenge(device_id:str, db:Session=Depends(get_db), user:User=Depends(curre
 def simulate_sign(device_id:str, nonce:str, db:Session=Depends(get_db), user:User=Depends(current_user)):
     c=db.query(Challenge).filter_by(device_id=device_id,nonce=nonce).first()
     if not c or c.consumed: raise HTTPException(400,'Challenge missing or already consumed')
-    keypath=os.path.join(KEY_DIR,device_id+'.pem')
+    keypath=key_path(device_id)
     if not os.path.exists(keypath): raise HTTPException(400,'Local simulation private key unavailable')
     signature=sign_payload(open(keypath).read(),c.payload); return {'signature':signature,'warning':'Development-only simulated device signing; private key is kept server-side.'}
 @app.post('/api/v1/authentication/{device_id}/verify')
