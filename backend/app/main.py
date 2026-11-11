@@ -13,6 +13,7 @@ from .database import Base, engine, get_db
 from .models import User, Device, Event, Incident, Challenge, Firmware, Audit, AppSetting
 from .security import hash_password, verify_password, create_token, decode_token, new_device_keypair, sign_payload, verify_signature
 from .ml_service import infer, evaluate, FEATURES
+from . import device_catalog
 
 Base.metadata.create_all(bind=engine)
 app=FastAPI(title='MedSecure Sentinel API', version='1.0.0', description='Synthetic healthcare IoT cybersecurity research prototype. All generated activity is simulated.')
@@ -317,6 +318,18 @@ def list_devices(search:str='', risk:str='', db:Session=Depends(get_db), user:Us
     if search: q=q.filter((Device.name.contains(search))|(Device.device_id.contains(search))|(Device.device_type.contains(search)))
     if risk: q=q.filter(Device.risk_category==risk)
     return {'items':[device_dict(d) for d in q.order_by(Device.device_id).all()],'total':q.count()}
+def _catalog_or_503():
+    try: return device_catalog.load_catalog()
+    except (FileNotFoundError, KeyError, ValueError) as exc: raise HTTPException(503,f'Device dataset unavailable: {exc}')
+@app.get('/api/v1/devices/available')
+def available_devices(db:Session=Depends(get_db), user:User=Depends(current_user)):
+    """Dataset device IDs that are not yet registered. Registered = a row exists in the devices table."""
+    catalog=_catalog_or_503()
+    registered={device_catalog.normalize_id(r[0]) for r in db.query(Device.device_id).all()}
+    items=[e for did,e in catalog['entities'].items() if did not in registered]
+    return {'dataset':catalog['dataset'],'id_column':'SrcMac / DstMac (MAC address)','items':items,'total_in_dataset':len(catalog['entities']),
+            'registered_from_dataset':sorted(did for did in catalog['entities'] if did in registered),
+            'excluded':list(catalog['excluded'].values())}
 @app.post('/api/v1/devices')
 def add_device(body:DeviceIn, db:Session=Depends(get_db), user:User=Depends(current_user)):
     if user.role!='administrator': raise HTTPException(403,'Administrator role required')
