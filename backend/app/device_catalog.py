@@ -10,9 +10,11 @@ address, the side of the flow the entity appears on, record counts and the
 labelled traffic categories. Device type, manufacturer, firmware and location
 are not in the dataset and must be supplied by the user.
 
-An entity whose every record is labelled as attack traffic (``Label == 1``) is
-the attacker host in the capture, not a medical device, so it is listed as
-excluded rather than offered for registration. No identifiers are generated.
+Eligibility is decided from identity evidence, not from the attack labels: a MAC
+that never uses an IP address of its own (every IP it sends or receives with was
+first used, in the same role, by a different MAC) is impersonating that device and
+is listed as excluded. Attack labels are reported as corroborating evidence only.
+No identifiers are generated.
 """
 from __future__ import annotations
 
@@ -40,36 +42,56 @@ def _build(path: str, mtime: float) -> dict:
     df = pd.read_csv(path, usecols=COLUMNS, dtype=str)
     df = df.apply(lambda col: col.str.strip())
     entities: dict[str, dict] = {}
-    for role, mac_col, ip_col in (('Traffic source', 'SrcMac', 'SrcAddr'), ('Traffic destination', 'DstMac', 'DstAddr')):
+    owners: dict[tuple, tuple] = {}  # (role, ip) -> (first row index, -flows, mac) of the MAC that used it first
+    for role, mac_col, ip_col, peer_col in (('Traffic source', 'SrcMac', 'SrcAddr', 'DstMac'), ('Traffic destination', 'DstMac', 'DstAddr', 'SrcMac')):
+        for (mac, ip), group in df.groupby([mac_col, ip_col]):
+            key = (role, ip); cand = (int(group.index.min()), -len(group), normalize_id(mac))
+            owners[key] = min(owners.get(key, cand), cand)
         for mac, group in df.groupby(mac_col):
             mac_id = normalize_id(mac)
             if not mac_id:
                 continue
             entry = entities.setdefault(mac_id, {
-                'device_id': mac_id, 'ip_addresses': set(), 'roles': set(),
-                'record_count': 0, 'attack_records': 0, 'categories': {},
+                'device_id': mac_id, 'ip_addresses': set(), 'roles': set(), 'role_ips': set(), 'peers': set(),
+                'record_count': 0, 'attack_records': 0, 'categories': {}, 'first_record': int(group.index.min()),
             })
-            entry['ip_addresses'].update(ip for ip in group[ip_col].dropna().unique() if ip)
-            entry['roles'].add(role)
+            ips = {ip for ip in group[ip_col].dropna().unique() if ip}
+            entry['ip_addresses'].update(ips); entry['role_ips'].update((role, ip) for ip in ips)
+            entry['roles'].add(role); entry['peers'].update(normalize_id(m) for m in group[peer_col].unique())
             entry['record_count'] += len(group)
             entry['attack_records'] += int((group['Label'] == '1').sum())
+            entry['first_record'] = min(entry['first_record'], int(group.index.min()))
             for cat, n in group['Attack Category'].value_counts().items():
                 entry['categories'][cat] = entry['categories'].get(cat, 0) + int(n)
 
     available, excluded = {}, {}
     for mac_id, e in sorted(entities.items()):
         ips = sorted(e['ip_addresses'])
+        if e['roles'] == {'Traffic source'}:
+            observed = 'Sends traffic only (end device)'
+        elif e['roles'] == {'Traffic destination'}:
+            observed = f"Receives traffic only from {len(e['peers'])} MAC address(es) (server / gateway)"
+        else:
+            observed = 'Sends and receives traffic'
         item = {
             'device_id': mac_id,
             'mac_address': mac_id,
             'ip_address': ips[0] if len(ips) == 1 else None,
             'ip_addresses': ips,
             'roles': sorted(e['roles']),
+            'observed_role': observed,
+            'peers': sorted(e['peers']),
             'record_count': e['record_count'],
+            'first_record_index': e['first_record'],
             'traffic_categories': dict(sorted(e['categories'].items())),
         }
-        if e['record_count'] and e['attack_records'] == e['record_count']:
-            excluded[mac_id] = {**item, 'reason': 'Every dataset record from this MAC is labelled attack traffic (attacker host, not a medical device).'}
+        borrowed = {ri: owners[ri][2] for ri in e['role_ips'] if owners[ri][2] != mac_id}
+        if borrowed and len(borrowed) == len(e['role_ips']):
+            owner_list = sorted(set(borrowed.values()))
+            excluded[mac_id] = {**item, 'observed_role': "Uses another device's IP address (impersonation)", 'reason': (
+                f"Never uses an IP address of its own: {', '.join(ip for _, ip in sorted(borrowed))} was first used by "
+                f"{', '.join(owner_list)}. "
+                f"Corroborated by the dataset labels: {e['attack_records']} of {e['record_count']} records are labelled attack.")}
         else:
             available[mac_id] = item
     return {'entities': available, 'excluded': excluded}

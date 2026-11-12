@@ -108,3 +108,18 @@ def test_concurrent_duplicate_returns_409_and_leaves_no_key(env, monkeypatch):
         assert db.query(Device).filter_by(device_id=SERVER_MAC).count() == 1
         assert db.query(Device).filter_by(device_id=SERVER_MAC).one().name == 'Winner'
     assert not (tmp / 'b8-ca-3a-cf-0b-87.pem').exists()
+
+
+def test_exclusion_uses_identity_evidence_not_labels(tmp_path, monkeypatch):
+    """An attack-labelled MAC with its own IP stays eligible; a MAC that only uses another MAC's IP is excluded."""
+    from app import device_catalog
+    rows = ["SrcAddr,DstAddr,SrcMac,DstMac,Attack Category,Label",
+            "10.0.0.1,10.0.0.9,aa:aa:aa:aa:aa:01,ff:ff:ff:ff:ff:09,normal,0",
+            "10.0.0.2,10.0.0.9,aa:aa:aa:aa:aa:02,ff:ff:ff:ff:ff:09,Spoofing,1",
+            "10.0.0.1,10.0.0.9,aa:aa:aa:aa:aa:03,ff:ff:ff:ff:ff:09,normal,0"]
+    path = tmp_path / "mini.csv"; path.write_text("\n".join(rows) + "\n")
+    monkeypatch.setenv("DEVICE_DATASET_PATH", str(path))
+    cat = device_catalog.load_catalog()
+    assert set(cat["entities"]) == {"aa:aa:aa:aa:aa:01", "aa:aa:aa:aa:aa:02", "ff:ff:ff:ff:ff:09"}
+    assert list(cat["excluded"]) == ["aa:aa:aa:aa:aa:03"]  # labelled normal, but borrows 10.0.0.1 from :01
+    assert cat["entities"]["ff:ff:ff:ff:ff:09"]["observed_role"].startswith("Receives traffic only")

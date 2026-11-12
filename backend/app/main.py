@@ -14,7 +14,7 @@ from .database import Base, engine, get_db
 from .models import User, Device, Event, Incident, Challenge, Firmware, Audit, AppSetting
 from .security import hash_password, verify_password, create_token, decode_token, new_device_keypair, sign_payload, verify_signature
 from .ml_service import infer, evaluate, FEATURES
-from . import device_catalog
+from . import device_catalog, device_data
 
 Base.metadata.create_all(bind=engine)
 app=FastAPI(title='MedSecure Sentinel API', version='1.0.0', description='Synthetic healthcare IoT cybersecurity research prototype. All generated activity is simulated.')
@@ -40,7 +40,7 @@ class RegisterIn(BaseModel): username:str=Field(min_length=3,max_length=80); pas
 class LoginIn(BaseModel): username:str; password:str
 class DeviceIn(BaseModel): device_id:str=Field(min_length=3,max_length=80); name:str; device_type:str; manufacturer:str='Synthetic Vendor'; firmware_version:str='1.0.0'; ip_address:str='192.0.2.10'; location:str='Simulated Ward A'
 class VerifyIn(BaseModel): signature:str
-class InferIn(BaseModel): sample:dict[str,float]
+class InferIn(BaseModel): sample:dict[str,float]; device_id:Optional[str]=None
 class IncidentUpdate(BaseModel): status:Optional[str]=None; assigned_to:Optional[str]=None; resolution_notes:Optional[str]=None
 class SettingIn(BaseModel): value:dict
 class ScenarioIn(BaseModel): device_id:Optional[str]=None; seed:int=42
@@ -48,8 +48,13 @@ class ScenarioIn(BaseModel): device_id:Optional[str]=None; seed:int=42
 
 def audit(db, actor, action, resource='', outcome='success', metadata=None):
     db.add(Audit(actor=actor,action=action,resource=resource,outcome=outcome,metadata_json=metadata or {}))
-def event(db, device_id, category, severity, title, description='', evidence=None):
-    e=Event(device_id=device_id,category=category,severity=severity,title=title,description=description,evidence=evidence or {},simulated=True); db.add(e); db.flush(); return e
+def event(db, device_id, category, severity, title, description='', evidence=None, simulated=True):
+    # evidence['source'] separates scenario simulations, in-app operations and dataset-derived records.
+    evidence=dict(evidence or {}); evidence.setdefault('source','simulation' if simulated else 'application')
+    e=Event(device_id=device_id,category=category,severity=severity,title=title,description=description,evidence=evidence,simulated=simulated); db.add(e); db.flush(); return e
+def get_setting(db, key):
+    row=db.query(AppSetting).filter_by(key=key).first(); value=row.value if row and row.value else DEFAULT_SETTINGS[key]
+    return json.loads(value) if isinstance(value,str) else value
 def create_incident(db, title, category, severity, device_id, description, evidence):
     inc=Incident(title=title,category=category,severity=severity,device_id=device_id,description=description,evidence=evidence or {}); db.add(inc); db.flush(); return inc
 
@@ -64,8 +69,12 @@ def admin_user(user:User=Depends(current_user)):
     if user.role!='administrator': raise HTTPException(403,'Administrator role required')
     return user
 
+def dataset_entry(device_id):
+    try: return device_catalog.lookup(device_id)
+    except (FileNotFoundError, KeyError, ValueError): return None
 def device_dict(d):
-    return {'device_id':d.device_id,'name':d.name,'device_type':d.device_type,'manufacturer':d.manufacturer,'firmware_version':d.firmware_version,'ip_address':d.ip_address,'location':d.location,'enabled':d.enabled,'quarantined':d.quarantined,'key_fingerprint':d.key_fingerprint,'risk_score':round(d.risk_score,2) if d.risk_score is not None else None,'trust_score':round(d.trust_score,2) if d.trust_score is not None else None,'risk_category':d.risk_category,'created_at':d.created_at,'last_seen':d.last_seen}
+    entry=dataset_entry(d.device_id)
+    return {'device_id':d.device_id,'mac_address':entry['mac_address'] if entry else None,'dataset_linked':bool(entry),'dataset_roles':entry['roles'] if entry else [],'name':d.name,'device_type':d.device_type,'manufacturer':d.manufacturer,'firmware_version':d.firmware_version,'ip_address':d.ip_address,'location':d.location,'enabled':d.enabled,'quarantined':d.quarantined,'key_fingerprint':d.key_fingerprint,'risk_score':round(d.risk_score,2) if d.risk_score is not None else None,'trust_score':round(d.trust_score,2) if d.trust_score is not None else None,'risk_category':d.risk_category,'created_at':d.created_at,'last_seen':d.last_seen}
 def event_dict(e): return {'id':e.id,'device_id':e.device_id,'category':e.category,'severity':e.severity,'title':e.title,'description':e.description,'evidence':e.evidence,'simulated':e.simulated,'created_at':e.created_at}
 def incident_dict(i): return {'id':i.id,'title':i.title,'description':i.description,'category':i.category,'severity':i.severity,'device_id':i.device_id,'status':i.status,'evidence':i.evidence,'assigned_to':i.assigned_to,'resolution_notes':i.resolution_notes,'created_at':i.created_at,'updated_at':i.updated_at}
 def severity(score): return 'Critical' if score>=75 else 'High' if score>=50 else 'Medium' if score>=25 else 'Low'
@@ -144,6 +153,8 @@ def recalc_risk(db, d):
                 "event_id": latest_event.id,
                 "title": latest_event.title,
                 "severity": latest_event.severity,
+                "simulated": latest_event.simulated,
+                "source": (latest_event.evidence or {}).get("source", "simulation" if latest_event.simulated else "application"),
             }]
 
     available_weight = sum(weights[key] for key in scores)
@@ -192,8 +203,11 @@ def recalc_risk(db, d):
                 "unevaluated": [
                     key for key in weights if key not in scores
                 ],
+                # A derived summary: simulated only if any evidence it used was simulated.
+                "source": "risk engine",
+                "evidence_sources": sorted({e[0]["source"] for e in evidence.values()}),
             },
-            simulated=True,
+            simulated=any(e[0]["simulated"] for e in evidence.values()),
         )
     )
 
@@ -262,8 +276,11 @@ def dataset_predict(
     )
     db.commit()
 
+    in_test = record_index in device_data.test_index()
     return {
         "record_index": record_index,
+        "split": "test" if in_test else "train",
+        "split_note": None if in_test else "This record was used to train the model; its prediction is not an unbiased evaluation.",
         "predicted_category": prediction,
         "actual_category": actual_category,
         "correct": prediction == actual_category,
@@ -306,12 +323,23 @@ def login(body:LoginIn, db:Session=Depends(get_db)):
 @app.get('/api/v1/auth/me')
 def me(user:User=Depends(current_user)): return {'username':user.username,'role':user.role}
 
+def event_source(e):
+    return (e.evidence or {}).get('source') or ('simulation' if e.simulated else 'application')
 @app.get('/api/v1/dashboard')
 def dashboard(db:Session=Depends(get_db), user:User=Depends(current_user)):
     devices=db.query(Device).all(); events=db.query(Event).order_by(desc(Event.id)).limit(12).all(); incidents=db.query(Incident).filter(Incident.status!='Resolved').all()
-    cat={}
-    for e in db.query(Event).all(): cat[e.category]=cat.get(e.category,0)+1
-    return {'synthetic':True,'total_devices':len(devices),'low_risk':sum(d.risk_category=='Low' for d in devices),'attention':sum(d.risk_category in ['Medium','High'] for d in devices),'high_critical':sum(d.risk_category in ['High','Critical'] for d in devices),'authentication_failures':db.query(Event).filter(Event.category=='Authentication',Event.severity.in_(['High','Critical'])).count(),'suspicious_communication':db.query(Event).filter(Event.category=='Communication').count(),'behavioral_anomalies':db.query(Event).filter(Event.category=='Behavioral AI').count(),'firmware_failures':db.query(Event).filter(Event.category=='Firmware integrity',Event.severity.in_(['High','Critical'])).count(),'open_incidents':len(incidents),'events_by_category':cat,'risk_distribution':{s:sum(d.risk_category==s for d in devices) for s in ['Low','Medium','High','Critical']},'devices':[device_dict(d) for d in devices],'recent_events':[event_dict(e) for e in events],'recent_incidents':[incident_dict(i) for i in incidents[:5]]}
+    all_events=db.query(Event).all(); cat={}; by_source={}; auth={}; latest_prediction={}
+    for e in all_events:
+        cat[e.category]=cat.get(e.category,0)+1; src=event_source(e); by_source[src]=by_source.get(src,0)+1
+        if e.category=='Authentication':
+            outcome='failed' if e.severity in ('High','Critical') else 'succeeded'
+            auth.setdefault(src,{'succeeded':0,'failed':0})[outcome]+=1
+        if e.category=='Network traffic AI' and e.device_id and (e.evidence or {}).get('roles'):
+            if e.device_id not in latest_prediction or e.id>latest_prediction[e.device_id]['event_id']:
+                latest_prediction[e.device_id]={'event_id':e.id,'created_at':e.created_at,'roles':e.evidence['roles'],'model':e.evidence.get('model')}
+    try: traffic=device_data.summary([d.device_id for d in devices])
+    except FileNotFoundError: traffic=None
+    return {'synthetic':True,'total_devices':len(devices),'dataset_linked_devices':sum(device_dict(d)['dataset_linked'] for d in devices),'low_risk':sum(d.risk_category=='Low' for d in devices),'attention':sum(d.risk_category in ['Medium','High'] for d in devices),'high_critical':sum(d.risk_category in ['High','Critical'] for d in devices),'authentication_failures':db.query(Event).filter(Event.category=='Authentication',Event.severity.in_(['High','Critical'])).count(),'suspicious_communication':db.query(Event).filter(Event.category=='Communication').count(),'behavioral_anomalies':db.query(Event).filter(Event.category=='Behavioral AI',Event.severity.in_(['High','Critical'])).count(),'firmware_failures':db.query(Event).filter(Event.category=='Firmware integrity',Event.severity.in_(['High','Critical'])).count(),'open_incidents':len(incidents),'events_by_category':cat,'events_by_source':by_source,'authentication_activity':auth,'dataset_traffic':traffic,'traffic_predictions':[{'device_id':k,**v} for k,v in sorted(latest_prediction.items())],'risk_distribution':{s:sum(d.risk_category==s for d in devices) for s in ['Low','Medium','High','Critical']},'devices':[device_dict(d) for d in devices],'recent_events':[{**event_dict(e),'source':event_source(e)} for e in events],'recent_incidents':[incident_dict(i) for i in incidents[:5]]}
 
 @app.get('/api/v1/devices')
 def list_devices(search:str='', risk:str='', db:Session=Depends(get_db), user:User=Depends(current_user)):
@@ -370,6 +398,74 @@ def device_state(device_id:str, enabled:Optional[bool]=None, quarantined:Optiona
     if quarantined is not None: d.quarantined=quarantined
     audit(db,user.username,'device.state_change',device_id,metadata={'enabled':d.enabled,'quarantined':d.quarantined}); db.commit(); return device_dict(d)
 
+def linked_device(db, device_id):
+    d=db.query(Device).filter_by(device_id=device_id).first()
+    if not d: raise HTTPException(404,'Device not found')
+    return d
+def dataset_call(fn, *args):
+    try: return fn(*args)
+    except (device_data.NotLinked, PermissionError) as exc: raise HTTPException(422,str(exc))
+    except FileNotFoundError as exc: raise HTTPException(503,str(exc))
+    except ValueError as exc: raise HTTPException(404,str(exc))
+@app.get('/api/v1/devices/{device_id}/traffic')
+def device_traffic(device_id:str, role:str='', split:str='all', limit:int=Query(25,ge=1,le=200), offset:int=Query(0,ge=0), db:Session=Depends(get_db), user:User=Depends(current_user)):
+    """Dataset flows linked to the device by exact MAC match, per role (source/destination)."""
+    d=linked_device(db,device_id); profile=dataset_call(device_data.traffic_profile,d.device_id)
+    if split not in ('all','test','train'): raise HTTPException(422,'split must be all, test or train')
+    role=role or next(iter(profile['roles']),'')
+    if role and role not in profile['roles']: raise HTTPException(422,f'Device does not appear as traffic {role} in the dataset')
+    return {**profile,'records':dataset_call(device_data.records,d.device_id,role,split,limit,offset) if role else None}
+class TrafficPredictionIn(BaseModel): record_index:Optional[int]=None
+@app.post('/api/v1/devices/{device_id}/traffic-prediction')
+def device_traffic_prediction(device_id:str, body:TrafficPredictionIn, db:Session=Depends(get_db), user:User=Depends(current_user)):
+    """DMP IoMT Random Forest on the device's held-out dataset flows (one record, or all of them)."""
+    d=linked_device(db,device_id); result=dataset_call(device_data.predict_records,d.device_id,body.record_index)
+    if body.record_index is None:
+        attack=sum(r['predicted_attack'] for r in result['roles'].values()); total=sum(r['held_out_records'] for r in result['roles'].values())
+        sev='Medium' if attack else 'Info'; title=f'Network traffic AI: {attack} of {total} held-out flows predicted as attack'
+        evidence={'source':'dataset','model':result['model'],'split':'test','roles':result['roles']}
+    else:
+        sev='Medium' if result['predicted_label']=='Attack' else 'Info'; title=f"Network traffic AI: record {body.record_index} predicted {result['predicted_category']}"
+        evidence={'source':'dataset','model':result['model'],'split':'test','record_index':body.record_index,'record_roles':result['roles'],'predicted_category':result['predicted_category'],'probabilities':result['probabilities'],'dataset_category':result['dataset_category']}
+    e=event(db,d.device_id,'Network traffic AI',sev,title,'Random Forest prediction on held-out historical dataset records; not a confirmed real-world attack.',evidence,simulated=False)
+    audit(db,user.username,'network.device_prediction',d.device_id,metadata={'record_index':body.record_index,'event_id':e.id})
+    db.commit(); return {**result,'event_id':e.id}
+@app.post('/api/v1/devices/{device_id}/communication-analysis')
+def device_communication(device_id:str, db:Session=Depends(get_db), user:User=Depends(current_user)):
+    """Rule-based communication indicators from the device's dataset flows; feeds the risk engine's communication layer."""
+    d=linked_device(db,device_id); result=dataset_call(device_data.communication_indicators,d.device_id,get_setting(db,'communication'))
+    sev=result['severity']
+    title='Dataset communication: '+('device IP observed with another MAC address' if sev=='High' else 'jitter or packet loss above threshold' if sev=='Medium' else 'indicators within configured thresholds')
+    e=event(db,d.device_id,'Communication',sev,title,'Rule-based indicators computed from the device dataset flows; not proof of interception.',result,simulated=False)
+    if sev=='High' and not db.query(Incident).filter(Incident.device_id==d.device_id,Incident.category=='Communication',Incident.title=='Device IP observed with another MAC address',Incident.status!='Resolved').first():
+        create_incident(db,'Device IP observed with another MAC address','Communication','High',d.device_id,'Dataset flows used this device IP address with a different MAC address, which is consistent with spoofing.',{'event_id':e.id,'identity_conflicts':{r:v['identity_conflicts'] for r,v in result['roles'].items()}})
+    risk=recalc_risk(db,d); audit(db,user.username,'communication.analyze',d.device_id,metadata={'severity':sev,'event_id':e.id,'source':'dataset'})
+    db.commit(); return {**result,'event_id':e.id,'risk':risk}
+@app.get('/api/v1/devices/{device_id}/trace')
+def device_trace(device_id:str, db:Session=Depends(get_db), user:User=Depends(current_user)):
+    """Everything recorded for one Device ID: identity, dataset link, events per layer, incidents, audit trail, risk."""
+    d=linked_device(db,device_id); entry=dataset_entry(d.device_id); profile=None; reason=None
+    if entry:
+        try: profile=device_data.traffic_profile(d.device_id)
+        except FileNotFoundError as exc: reason=str(exc)
+    else: reason='This Device ID was not registered from the dataset, so no dataset records can be associated with it.'
+    events=db.query(Event).filter_by(device_id=d.device_id).order_by(desc(Event.id)).all(); layers={}
+    for e in events:
+        layer=layers.setdefault(e.category,{'events':0,'by_source':{},'latest':None})
+        layer['events']+=1; src=event_source(e); layer['by_source'][src]=layer['by_source'].get(src,0)+1
+        if layer['latest'] is None: layer['latest']={**event_dict(e),'source':src}
+    audits=[a for a in db.query(Audit).order_by(desc(Audit.id)).limit(2000).all() if a.resource==d.device_id or (a.metadata_json or {}).get('device_id')==d.device_id]
+    return {'device':device_dict(d),
+            'identity':{'device_id':d.device_id,'mac_address':entry['mac_address'] if entry else None,'ip_address':d.ip_address,
+                        'dataset_ip_addresses':entry['ip_addresses'] if entry else [],'link_basis':'Device ID equals a MAC address in the dataset' if entry else None},
+            'dataset':profile,'dataset_link_reason':reason,'layers':layers,
+            'events':[{**event_dict(e),'source':event_source(e)} for e in events[:100]],
+            'incidents':[incident_dict(i) for i in db.query(Incident).filter_by(device_id=d.device_id).order_by(desc(Incident.id)).all()],
+            'audit':[{'id':a.id,'actor':a.actor,'action':a.action,'resource':a.resource,'outcome':a.outcome,'metadata':a.metadata_json,'created_at':a.created_at} for a in audits[:100]]}
+@app.get('/api/v1/traffic/summary')
+def traffic_summary(db:Session=Depends(get_db), user:User=Depends(current_user)):
+    return dataset_call(device_data.summary,[r[0] for r in db.query(Device.device_id).all()])
+
 @app.post('/api/v1/authentication/{device_id}/challenge')
 def challenge(device_id:str, db:Session=Depends(get_db), user:User=Depends(current_user)):
     d=db.query(Device).filter_by(device_id=device_id).first()
@@ -391,17 +487,36 @@ def verify_auth(device_id:str, body:VerifyIn, nonce:str=Query(...), db:Session=D
     c.consumed=True; exp=c.expires_at
     if exp.tzinfo is None: exp=exp.replace(tzinfo=timezone.utc)
     valid=exp>datetime.now(timezone.utc) and verify_signature(d.public_key_pem or '',c.payload,body.signature)
-    if valid: event(db,device_id,'Authentication','Info','Device signature verified','Valid RSA-PSS/SHA-256 signature.',{'fingerprint':d.key_fingerprint}); d.last_seen=datetime.now(timezone.utc)
-    else: event(db,device_id,'Authentication','High','Device signature rejected','Invalid, malformed, or expired signature.',{'challenge_expired':exp<=datetime.now(timezone.utc)}); create_incident(db,'Invalid device signature','Authentication','High',device_id,'Device authentication verification failed.',{'fingerprint':d.key_fingerprint})
-    audit(db,user.username,'auth.verify',device_id,'success' if valid else 'failure'); db.commit(); return {'verified':valid,'status':'Verified' if valid else 'Rejected','algorithm':'RSA-PSS with SHA-256','fingerprint':d.key_fingerprint}
+    if valid: event(db,device_id,'Authentication','Info','Device signature verified','Valid RSA-PSS/SHA-256 signature.',{'fingerprint':d.key_fingerprint,'nonce':nonce},simulated=False); d.last_seen=datetime.now(timezone.utc)
+    else:
+        event(db,device_id,'Authentication','High','Device signature rejected','Invalid, malformed, or expired signature.',{'challenge_expired':exp<=datetime.now(timezone.utc),'nonce':nonce},simulated=False); create_incident(db,'Invalid device signature','Authentication','High',device_id,'Device authentication verification failed.',{'fingerprint':d.key_fingerprint})
+        check_credential_misuse(db,d)
+    risk=recalc_risk(db,d)
+    audit(db,user.username,'auth.verify',device_id,'success' if valid else 'failure',{'risk_score':risk['risk_score']}); db.commit(); return {'verified':valid,'status':'Verified' if valid else 'Rejected','algorithm':'RSA-PSS with SHA-256','fingerprint':d.key_fingerprint,'risk_score':d.risk_score,'risk_category':d.risk_category}
+def check_credential_misuse(db, d):
+    """Raise a credential-misuse event when in-app signature rejections for a device reach the configured threshold."""
+    rule=get_setting(db,'credentials'); limit=int(rule.get('failed_attempts',5)); window=int(rule.get('window_minutes',10))
+    since=datetime.now(timezone.utc)-timedelta(minutes=window)
+    rejected=[e for e in db.query(Event).filter(Event.device_id==d.device_id,Event.category=='Authentication',Event.title=='Device signature rejected',Event.simulated.is_(False)).all()
+              if (e.created_at if e.created_at.tzinfo else e.created_at.replace(tzinfo=timezone.utc))>=since]
+    if len(rejected)==limit:  # fire once when the threshold is reached
+        ev={'failed_attempts':len(rejected),'window_minutes':window,'rule':f'failed_attempts >= {limit}','event_ids':[e.id for e in rejected]}
+        event(db,d.device_id,'Credential misuse','High','Repeated device authentication failures','Signature rejections reached the configured threshold.',ev,simulated=False)
+        create_incident(db,'Repeated device authentication failures','Credential misuse','High',d.device_id,'Authentication failures for this device reached the configured threshold.',ev)
 
 @app.post('/api/v1/analysis/behavior')
 def behavior(body:InferIn, db:Session=Depends(get_db), user:User=Depends(current_user)):
     try: result=infer(body.sample)
     except (ValueError,TypeError) as e: raise HTTPException(422,str(e))
-    did=body.sample.get('device_id'); d=db.query(Device).filter_by(device_id=did).first() if isinstance(did,str) else None
-    sev='High' if result['classification']=='Anomalous' else 'Info'; event(db,d.device_id if d else None,'Behavioral AI',sev,'Behavioral anomaly '+result['classification'].lower(), 'Isolation Forest synthetic telemetry inference.',result)
-    if d and result['classification']=='Anomalous': create_incident(db,'Abnormal device behavior','Behavioral AI','High',d.device_id,'Isolation Forest marked synthetic telemetry as anomalous.',result); recalc_risk(db,d)
+    d=None
+    if body.device_id:
+        d=db.query(Device).filter_by(device_id=body.device_id).first()
+        if not d: raise HTTPException(404,'Device not found')
+    sev='High' if result['classification']=='Anomalous' else 'Info'
+    # Telemetry is entered in the synthetic feature space; the dataset has no CPU/memory/session fields for this model.
+    event(db,d.device_id if d else None,'Behavioral AI',sev,'Behavioral anomaly '+result['classification'].lower(), 'Isolation Forest synthetic telemetry inference.',{**result,'telemetry_source':'user-entered values in the synthetic telemetry feature space'})
+    if d and result['classification']=='Anomalous': create_incident(db,'Abnormal device behavior','Behavioral AI','High',d.device_id,'Isolation Forest marked synthetic telemetry as anomalous.',result)
+    if d: result={**result,'device_id':d.device_id,'risk':recalc_risk(db,d)}
     audit(db,user.username,'behavior.analyze',d.device_id if d else 'batch',metadata={'classification':result['classification']}); db.commit(); return result
 @app.post('/api/v1/analysis/behavior/evaluate')
 def behavior_eval(user:User=Depends(current_user)): return evaluate()

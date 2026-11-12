@@ -15,10 +15,15 @@ Most `/api/v1` endpoints require `Authorization: Bearer <access_token>`.
 | GET/POST | `/api/v1/devices` | Authenticated / administrator for create | List/filter devices; register a device whose ID comes from the device dataset (unknown IDs return 422, already-registered IDs return 409) |
 | GET | `/api/v1/devices/available` | Authenticated | Device IDs from `datasets/my_data.csv` that are not yet registered, with their dataset attributes |
 | GET | `/api/v1/devices/{device_id}` | Authenticated | Device and recent event details |
+| GET | `/api/v1/devices/{device_id}/trace` | Authenticated | Identity, dataset link, events per layer with source, incidents and audit rows for one device |
+| GET | `/api/v1/devices/{device_id}/traffic?role=&split=all/test/train&limit=&offset=` | Authenticated | Dataset flows linked to the device by exact MAC match, per role |
+| POST | `/api/v1/devices/{device_id}/traffic-prediction` | Authenticated | DMP IoMT Random Forest on the device's held-out flows (body `{}`) or one held-out record (`{"record_index": n}`); training records return 422 |
+| POST | `/api/v1/devices/{device_id}/communication-analysis` | Authenticated | Jitter, packet-loss and IP/MAC identity indicators from the device's dataset flows; feeds the communication risk layer |
+| GET | `/api/v1/traffic/summary` | Authenticated | Dataset label counts, feature means and per-registered-device traffic by role |
 | POST | `/api/v1/authentication/{device_id}/challenge` | Authenticated | Create expiring challenge |
 | POST | `/api/v1/authentication/{device_id}/simulate-sign?nonce=...` | Authenticated | Local educational signature simulation |
-| POST | `/api/v1/authentication/{device_id}/verify?nonce=...` | Authenticated | Consume and verify challenge |
-| POST | `/api/v1/analysis/behavior` | Authenticated | Analyze one telemetry sample |
+| POST | `/api/v1/authentication/{device_id}/verify?nonce=...` | Authenticated | Consume and verify challenge; records an `application` event and recalculates device risk |
+| POST | `/api/v1/analysis/behavior` | Authenticated | Analyze one telemetry sample; optional `device_id` links the result to the device and recalculates its risk |
 | POST | `/api/v1/analysis/behavior/evaluate` | Authenticated | Run held-out synthetic benchmark |
 | POST | `/api/v1/simulations/{scenario}` | Authenticated | Run one of eight controlled scenarios |
 | POST | `/api/v1/risk/{device_id}/recalculate` | Authenticated | Recompute risk and coverage |

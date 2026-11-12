@@ -494,6 +494,235 @@ function ErrorPanel({ error }: { error: string }) {
   );
 }
 
+// Shared device identity helpers: every device-scoped page selects devices from /devices.
+function useDeviceChoice(onlyLinked = false, autoSelect = true) {
+  const { data, error } = useApi<AnyObj>('/devices');
+  const devices: AnyObj[] = (data?.items || []).filter((d: AnyObj) => !onlyLinked || d.dataset_linked);
+  const [device, setDevice] = useState('');
+  useEffect(() => {
+    if (autoSelect && !device && devices.length) setDevice(devices[0].device_id);
+  }, [data]);
+  return { devices, device, setDevice, error };
+}
+
+function DeviceSelect({
+  devices,
+  value,
+  onChange,
+  label = 'Device',
+  noneLabel
+}: {
+  devices: AnyObj[];
+  value: string;
+  onChange: (v: string) => void;
+  label?: string;
+  noneLabel?: string;
+}) {
+  return (
+    <label className="field-label">
+      {label}
+      <select value={value} onChange={e => onChange(e.target.value)}>
+        {noneLabel !== undefined && <option value="">{noneLabel}</option>}
+        {devices.map(d => (
+          <option key={d.device_id} value={d.device_id}>
+            {d.name} ({d.device_id}){d.dataset_linked ? ' · dataset-linked' : ''}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function SourceTag({ value }: { value: string }) {
+  return <span className="status-pill">{value || 'unknown'}</span>;
+}
+
+function DeviceTrace({ deviceId, onClose }: { deviceId: string; onClose: () => void }) {
+  const { data, error, loading } = useApi<AnyObj>(`/devices/${deviceId}/trace`);
+  const close = (
+    <button className="secondary" onClick={onClose}>
+      Close
+    </button>
+  );
+  if (loading) return <Section title={`Device trace · ${deviceId}`} extra={close}><Loading /></Section>;
+  if (error) return <Section title={`Device trace · ${deviceId}`} extra={close}><ErrorPanel error={error} /></Section>;
+  const t = data!;
+  const roles = Object.values(t.dataset?.roles || {}).map((r: any) => ({
+    role: r.role_label,
+    column: r.match_column,
+    ip: r.ip_addresses.join(', '),
+    records: r.records.toLocaleString(),
+    benign: r.benign_records.toLocaleString(),
+    attack: r.attack_records.toLocaleString(),
+    test: r.held_out_test_records.toLocaleString(),
+    conflicts: r.identity_conflicts.records
+      ? `${r.identity_conflicts.records.toLocaleString()} flows from ${Object.keys(r.identity_conflicts.other_macs).join(', ')}`
+      : 'None'
+  }));
+  const layers = Object.entries(t.layers || {}).map(([layer, l]: any) => ({
+    layer,
+    events: l.events,
+    sources: Object.entries(l.by_source).map(([k, n]) => `${k}: ${n}`).join(', '),
+    severity: l.latest?.severity,
+    latest: l.latest?.title,
+    time: l.latest?.created_at
+  }));
+  return (
+    <Section title={`Device trace · ${deviceId}`} extra={close}>
+      <div className="metrics-grid compact" style={{ padding: 15, marginBottom: 0 }}>
+        <Metric label="MAC address" value={t.identity.mac_address || 'Not in dataset'} icon={Network} hint={t.identity.link_basis || 'Not dataset-linked'} />
+        <Metric label="IP address" value={t.identity.ip_address} icon={Wifi} hint={t.identity.dataset_ip_addresses.length ? 'Taken from the dataset' : 'Entered at registration'} />
+        <Metric label="Risk score" value={t.device.risk_score ?? 'Not evaluated'} icon={Gauge} hint={t.device.risk_category} />
+        <Metric label="Open incidents" value={t.incidents.filter((i: any) => i.status !== 'Resolved').length} icon={Siren} tone="red" hint={`${t.incidents.length} in total`} />
+      </div>
+      <div className="panel-head"><h3>Dataset records (my_data.csv)</h3></div>
+      {t.dataset ? (
+        <Table
+          rows={roles}
+          columns={[
+            { key: 'role', label: 'Role' },
+            { key: 'column', label: 'Matched column' },
+            { key: 'ip', label: 'IP' },
+            { key: 'records', label: 'Flows' },
+            { key: 'benign', label: 'Labelled benign' },
+            { key: 'attack', label: 'Labelled attack' },
+            { key: 'test', label: 'Held-out test flows' },
+            { key: 'conflicts', label: 'Same IP, other MAC' }
+          ]}
+        />
+      ) : (
+        <p className="muted" style={{ margin: 19 }}>{t.dataset_link_reason}</p>
+      )}
+      <div className="panel-head"><h3>Security layers</h3></div>
+      <Table
+        rows={layers}
+        empty="No events recorded for this device yet."
+        columns={[
+          { key: 'layer', label: 'Layer' },
+          { key: 'events', label: 'Events' },
+          { key: 'sources', label: 'By source' },
+          { key: 'severity', label: 'Latest', render: v => <Severity value={v} /> },
+          { key: 'latest', label: 'Latest event' },
+          { key: 'time', label: 'Time', render: v => fmt(v) }
+        ]}
+      />
+      <div className="panel-head"><h3>Incidents</h3></div>
+      <Table
+        rows={t.incidents}
+        empty="No incidents for this device."
+        columns={[
+          { key: 'created_at', label: 'Created', render: v => fmt(v) },
+          { key: 'title', label: 'Incident' },
+          { key: 'category', label: 'Layer' },
+          { key: 'severity', label: 'Severity', render: v => <Severity value={v} /> },
+          { key: 'status', label: 'Status' }
+        ]}
+      />
+      <div className="panel-head"><h3>Recent events</h3></div>
+      <Table
+        rows={t.events.slice(0, 20)}
+        empty="No events for this device."
+        columns={[
+          { key: 'created_at', label: 'Time', render: v => fmt(v) },
+          { key: 'category', label: 'Layer' },
+          { key: 'title', label: 'Event' },
+          { key: 'severity', label: 'Severity', render: v => <Severity value={v} /> },
+          { key: 'source', label: 'Source', render: v => <SourceTag value={v} /> }
+        ]}
+      />
+      <div className="panel-head"><h3>Audit trail</h3></div>
+      <Table
+        rows={t.audit.slice(0, 20)}
+        empty="No audit records reference this device."
+        columns={[
+          { key: 'created_at', label: 'Time', render: v => fmt(v) },
+          { key: 'actor', label: 'User' },
+          { key: 'action', label: 'Action' },
+          { key: 'outcome', label: 'Outcome' }
+        ]}
+      />
+    </Section>
+  );
+}
+
+function DatasetCommunication() {
+  const { devices, device, setDevice, error: devErr } = useDeviceChoice(true);
+  const [result, setResult] = useState<any>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+
+  async function run() {
+    setBusy(true);
+    setErr('');
+    try {
+      setResult(await api(`/devices/${device}/communication-analysis`, { method: 'POST' }));
+    } catch (e: any) {
+      setErr(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const rows = Object.values(result?.roles || {}).map((r: any) => ({
+    role: r.role_label,
+    flows: r.flows.toLocaleString(),
+    jitter: `${r.jitter_ms.median} / ${r.jitter_ms.p95} (${r.jitter_ms.column})`,
+    jitterOver: r.jitter_ms.flows_above_threshold.toLocaleString(),
+    loss: `${r.packet_loss_pct.median} / ${r.packet_loss_pct.p95} (${r.packet_loss_pct.column})`,
+    lossOver: r.packet_loss_pct.flows_above_threshold.toLocaleString(),
+    conflicts: r.identity_conflicts.records
+      ? `${r.identity_conflicts.records.toLocaleString()} from ${Object.keys(r.identity_conflicts.other_macs).join(', ')}`
+      : 'None',
+    indicators: r.indicators.join('; ') || 'None'
+  }));
+
+  return (
+    <Section title="Dataset communication analysis (observed records)">
+      <div style={{ padding: '0 19px 15px' }}>
+        <p className="muted">
+          Rule-based indicators computed from the selected device's own flows in my_data.csv, using the configured jitter and packet-loss thresholds. Dataset attack labels are not used. Results feed the risk engine's communication layer.
+        </p>
+        {devErr && <div className="error-box">{devErr}</div>}
+        {devices.length ? (
+          <DeviceSelect devices={devices} value={device} onChange={setDevice} label="Dataset-linked device" />
+        ) : (
+          <p className="muted">No dataset-linked devices are registered. Register one from Device Inventory.</p>
+        )}
+        <button className="primary" onClick={run} disabled={busy || !device}>
+          <Radio size={15} /> {busy ? 'Analysing…' : 'Analyse device communication'}
+        </button>
+        {err && <div className="error-box">{err}</div>}
+      </div>
+      {result && (
+        <>
+          <div className="metrics-grid compact" style={{ padding: '0 15px' }}>
+            <Metric label="Severity" value={<Severity value={result.severity} />} icon={AlertTriangle} hint={result.rule} />
+            <Metric label="Jitter threshold" value={`${result.thresholds.jitter_ms} ms`} icon={Activity} hint="From settings" />
+            <Metric label="Packet-loss threshold" value={`${result.thresholds.packet_loss_pct}%`} icon={Radio} hint="From settings" />
+            <Metric label="Risk after" value={result.risk?.risk_score ?? '—'} icon={Gauge} hint={result.risk?.risk_category} />
+          </div>
+          <Table
+            rows={rows}
+            columns={[
+              { key: 'role', label: 'Role' },
+              { key: 'flows', label: 'Flows' },
+              { key: 'jitter', label: 'Jitter median / p95 (ms)' },
+              { key: 'jitterOver', label: 'Flows over jitter threshold' },
+              { key: 'loss', label: 'Loss median / p95 (%)' },
+              { key: 'lossOver', label: 'Flows over loss threshold' },
+              { key: 'conflicts', label: 'Same IP, other MAC' },
+              { key: 'indicators', label: 'Indicators' }
+            ]}
+          />
+          <p className="muted" style={{ margin: 19 }}>
+            Not available in the dataset: latency ({result.unavailable.latency_ms}), reconnections ({result.unavailable.reconnects}). Indicators are not proof of interception.
+          </p>
+        </>
+      )}
+    </Section>
+  );
+}
+
 function Dashboard() {
   const [refresh, setRefresh] = useState(0);
   const navigate = useNavigate();
@@ -508,7 +737,7 @@ function Dashboard() {
       <PageHeader
         eyebrow="SECURITY OPERATIONS / OVERVIEW"
         title="Security overview"
-        subtitle="A unified view of simulated healthcare IoT security posture and recent detections."
+        subtitle="A unified view of registered devices, their dataset traffic, and recorded security events."
         action={
           <button className="secondary" onClick={() => setRefresh(refresh + 1)}>
             <RefreshCw size={15} /> Refresh data
@@ -519,18 +748,93 @@ function Dashboard() {
       <div className="notice">
         <Activity size={16} />
         <span>
-          <b>Simulation environment</b> All devices, telemetry, incidents, and security events shown here are synthetic research data.
+          <b>Data provenance</b> Events are tagged by source: <b>dataset</b> (derived from records in my_data.csv), <b>application</b> (in-app operations such as signature verification) or <b>simulation</b> (scenario runner and synthetic telemetry). Simulated events are not observed traffic.
         </span>
       </div>
 
       <div className="metrics-grid">
-        <Metric label="Registered devices" value={d.total_devices} icon={Cpu} />
+        <Metric label="Registered devices" value={d.total_devices} icon={Cpu} hint={`${d.dataset_linked_devices} linked to dataset records`} />
         <Metric label="Low risk" value={d.low_risk} icon={ShieldCheck} tone="green" />
         <Metric label="Needs attention" value={d.attention} icon={AlertTriangle} tone="amber" />
         <Metric label="High / critical" value={d.high_critical} icon={Siren} tone="red" />
         <Metric label="Auth failures" value={d.authentication_failures} icon={Fingerprint} tone="amber" />
         <Metric label="Open incidents" value={d.open_incidents} icon={Bell} tone="red" />
+        <Metric label="Behavioral anomalies" value={d.behavioral_anomalies} icon={Activity} tone="amber" hint="High-severity Behavioral AI events" />
+        <Metric
+          label="Dataset attack flows"
+          value={d.dataset_traffic ? d.dataset_traffic.attack_records.toLocaleString() : '—'}
+          icon={Wifi}
+          tone="amber"
+          hint={d.dataset_traffic ? `of ${d.dataset_traffic.records.toLocaleString()} labelled flows in ${d.dataset_traffic.dataset}` : 'Dataset unavailable'}
+        />
+        <Metric
+          label="Event sources"
+          value={Object.values(d.events_by_source || {}).reduce((a: number, b: any) => a + b, 0)}
+          icon={ScrollText}
+          hint={Object.entries(d.events_by_source || {}).map(([k, v]) => `${k}: ${v}`).join(' · ') || 'No events'}
+        />
       </div>
+
+      <div className="two-col">
+        <Section title="Dataset traffic of registered devices">
+          <Table
+            rows={(d.dataset_traffic?.registered_devices || []).map((r: any) => ({
+              ...r,
+              records: r.records.toLocaleString(),
+              benign_records: r.benign_records.toLocaleString(),
+              attack_records: r.attack_records.toLocaleString()
+            }))}
+            empty="No registered device is linked to dataset records."
+            columns={[
+              { key: 'device_id', label: 'Device' },
+              { key: 'role_label', label: 'Role' },
+              { key: 'records', label: 'Flows' },
+              { key: 'benign_records', label: 'Labelled benign' },
+              { key: 'attack_records', label: 'Labelled attack' }
+            ]}
+          />
+          <div className="chart-foot">Counts use the dataset's own labels. A flow is counted once per role it links to.</div>
+        </Section>
+
+        <Section title="Authentication activity">
+          <Table
+            rows={Object.entries(d.authentication_activity || {}).map(([source, v]: any) => ({ source, ...v }))}
+            empty="No authentication events recorded."
+            columns={[
+              { key: 'source', label: 'Source', render: v => <SourceTag value={v} /> },
+              { key: 'succeeded', label: 'Succeeded' },
+              { key: 'failed', label: 'Failed / rejected' }
+            ]}
+          />
+        </Section>
+      </div>
+
+      <Section title="Network traffic AI predictions on held-out dataset flows">
+        <Table
+          rows={(d.traffic_predictions || []).flatMap((p: any) =>
+            Object.values(p.roles).map((r: any) => ({
+              device_id: p.device_id,
+              role: r.role_label,
+              records: r.held_out_records,
+              predicted_attack: r.predicted_attack,
+              dataset_attack: r.dataset_attack,
+              agreement: `${(r.agreement_with_labels * 100).toFixed(2)}%`,
+              created_at: p.created_at
+            }))
+          )}
+          empty="No device-level traffic predictions yet. Run them from Network Traffic AI."
+          columns={[
+            { key: 'device_id', label: 'Device' },
+            { key: 'role', label: 'Role' },
+            { key: 'records', label: 'Held-out flows' },
+            { key: 'predicted_attack', label: 'Predicted attack' },
+            { key: 'dataset_attack', label: 'Labelled attack' },
+            { key: 'agreement', label: 'Agreement with labels' },
+            { key: 'created_at', label: 'Run at', render: v => fmt(v) }
+          ]}
+        />
+        <div className="chart-foot">Predictions on historical dataset records; not confirmed real-world attacks.</div>
+      </Section>
 
       <div className="two-col">
         <Section title="Device risk distribution">
@@ -584,7 +888,8 @@ function Dashboard() {
             { key: 'title', label: 'Event' },
             { key: 'device_id', label: 'Device' },
             { key: 'category', label: 'Layer' },
-            { key: 'severity', label: 'Severity', render: v => <Severity value={v} /> }
+            { key: 'severity', label: 'Severity', render: v => <Severity value={v} /> },
+            { key: 'source', label: 'Source', render: v => <SourceTag value={v} /> }
           ]}
         />
       </Section>
@@ -597,7 +902,7 @@ function Dashboard() {
             { key: 'device_id', label: 'Device ID' },
             { key: 'risk_score', label: 'Risk score', render: v => <b>{v}</b> },
             { key: 'risk_category', label: 'Risk', render: v => <Severity value={v} /> },
-            { key: 'trust_score', label: 'Trust', render: v => `${v}%` }
+            { key: 'trust_score', label: 'Trust', render: v => (v === null || v === undefined ? '—' : `${v}%`) }
           ]}
         />
       </Section>
@@ -619,6 +924,7 @@ function Devices({ role }: { role: string }) {
   const catalog = useApi<AnyObj>('/devices/available', refresh);
   const availableIds: AnyObj[] = catalog.data?.items || [];
   const [idQuery, setIdQuery] = useState('');
+  const [trace, setTrace] = useState('');
   const [form, setForm] = useState({
     device_id: '',
     name: 'New simulated sensor',
@@ -710,14 +1016,23 @@ function Devices({ role }: { role: string }) {
                 list="dataset-device-ids"
                 value={idQuery}
                 onChange={e => chooseId(e.target.value)}
-                placeholder={catalog.loading ? 'Loading dataset IDs…' : 'Search MAC address…'}
+                placeholder={
+                  catalog.loading
+                    ? 'Loading dataset IDs…'
+                    : catalog.error
+                      ? 'Dataset unavailable'
+                      : !availableIds.length
+                        ? 'All dataset device IDs are registered'
+                        : 'Search MAC address…'
+                }
+                title={!catalog.loading && !catalog.error && !availableIds.length ? 'Every eligible MAC address in the dataset is already registered.' : undefined}
                 disabled={catalog.loading || !!catalog.error || !availableIds.length}
                 required
               />
               <datalist id="dataset-device-ids">
                 {availableIds.map(i => (
                   <option key={i.device_id} value={i.device_id}>
-                    {`${i.roles.join(', ')} · ${i.ip_address || i.ip_addresses.join(', ')}`}
+                    {`${i.observed_role} · ${i.ip_address || i.ip_addresses.join(', ')}`}
                   </option>
                 ))}
               </datalist>
@@ -743,12 +1058,18 @@ function Devices({ role }: { role: string }) {
                 'Loading device IDs from the dataset…'
               ) : !availableIds.length ? (
                 <>
-                  <b>No unregistered device IDs</b> Every eligible ID in {catalog.data?.dataset} is already registered.
+                  <b>No unregistered device IDs</b> All {catalog.data?.total_in_dataset} eligible MAC addresses in {catalog.data?.dataset} are
+                  registered ({(catalog.data?.registered_from_dataset || []).join(', ')}).
+                  {(catalog.data?.excluded || []).map((x: AnyObj) => (
+                    <span key={x.device_id}>
+                      {' '}Not eligible: {x.device_id}. {x.reason}
+                    </span>
+                  ))}
                 </>
               ) : selected ? (
                 <>
                   <b>Dataset record · {selected.device_id}</b>
-                  {selected.roles.join(', ')} · IP {selected.ip_address || selected.ip_addresses.join(', ')} ·{' '}
+                  {selected.observed_role} · IP {selected.ip_address || selected.ip_addresses.join(', ')} ·{' '}
                   {selected.record_count.toLocaleString()} flow records ·{' '}
                   {Object.entries(selected.traffic_categories)
                     .map(([c, n]) => `${c}: ${Number(n).toLocaleString()}`)
@@ -758,7 +1079,7 @@ function Devices({ role }: { role: string }) {
               ) : (
                 <>
                   <b>{availableIds.length} available</b> device ID{availableIds.length === 1 ? '' : 's'} (MAC addresses) from{' '}
-                  {catalog.data?.dataset}; already registered and attacker-only MACs are excluded.
+                  {catalog.data?.dataset}; registered MACs and MACs that only use another device's IP address are excluded.
                 </>
               )}
             </div>
@@ -766,6 +1087,8 @@ function Devices({ role }: { role: string }) {
           </form>
         </Section>
       )}
+
+      {trace && <DeviceTrace key={`${trace}-${refresh}`} deviceId={trace} onClose={() => setTrace('')} />}
 
       <div className="filter-row">
         <div className="search-box">
@@ -809,8 +1132,22 @@ function Devices({ role }: { role: string }) {
               { key: 'firmware_version', label: 'Firmware' },
               { key: 'risk_category', label: 'Risk status', render: v => <Severity value={v} /> },
               { key: 'risk_score', label: 'Risk score', render: v => <b>{v}</b> },
-              { key: 'trust_score', label: 'Trust score', render: v => `${v}%` },
-              { key: 'location', label: 'Location' }
+              { key: 'trust_score', label: 'Trust score', render: v => (v === null || v === undefined ? '—' : `${v}%`) },
+              { key: 'location', label: 'Location' },
+              {
+                key: 'dataset_linked',
+                label: 'Dataset link',
+                render: (v, r) => (v ? `MAC · ${r.dataset_roles.join(', ')}` : 'Not linked')
+              },
+              {
+                key: 'trace',
+                label: 'Trace',
+                render: (_, r) => (
+                  <button className="secondary" onClick={() => setTrace(r.device_id)}>
+                    <Search size={13} /> Trace
+                  </button>
+                )
+              }
             ]}
           />
         </Section>
@@ -837,12 +1174,13 @@ function ScenarioPage({
   const [result, setResult] = useState<any>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const { devices, device, setDevice } = useDeviceChoice();
 
   async function run() {
     setBusy(true);
     setErr('');
     try {
-      setResult(await api(`/simulations/${scenario}`, { method: 'POST', body: JSON.stringify({}) }));
+      setResult(await api(`/simulations/${scenario}`, { method: 'POST', body: JSON.stringify({ device_id: device || undefined }) }));
     } catch (e: any) {
       setErr(e.message);
     } finally {
@@ -858,7 +1196,8 @@ function ScenarioPage({
         <div className="feature-icon">{icon}</div>
         <div>
           <h3>Controlled scenario runner</h3>
-          <p>Run a reproducible simulation through the backend, persist the event, and inspect evidence and risk impact.</p>
+          <p>Run a reproducible simulation through the backend, persist the event, and inspect evidence and risk impact. Events are stored as simulated, not as observed traffic.</p>
+          {devices.length > 0 && <DeviceSelect devices={devices} value={device} onChange={setDevice} label="Target device" />}
         </div>
         <button className="primary" onClick={run} disabled={busy}>
           <Play size={15} />
@@ -879,7 +1218,7 @@ function ResultCard({ result }: { result: any }) {
         <CheckCircle2 />
         <div>
           <b>Simulation completed</b>
-          <p>Scenario: {result.scenario} · Synthetic data persisted</p>
+          <p>Scenario: {result.scenario} · Device {result.device_id} · Simulated events persisted</p>
         </div>
       </div>
 
@@ -925,6 +1264,7 @@ function Demo() {
   };
 
   const [active, setActive] = useState('combined');
+  const { devices: demoDevices, device: demoDevice, setDevice: setDemoDevice } = useDeviceChoice();
   const [result, setResult] = useState<any>(null);
   const [history, setHistory] = useState<any[]>([]);
   const [busy, setBusy] = useState(false);
@@ -937,7 +1277,7 @@ function Demo() {
     try {
       const response = await api<any>(`/simulations/${active}`, {
         method: 'POST',
-        body: JSON.stringify({ seed: 42 })
+        body: JSON.stringify({ seed: 42, device_id: demoDevice || undefined })
       });
 
       setResult(response);
@@ -1002,6 +1342,8 @@ function Demo() {
           <div className="eyebrow">SELECTED SCENARIO</div>
           <h2>{scenarios.find(s => s[0] === active)?.[1]}</h2>
           <p>{scenarios.find(s => s[0] === active)?.[2]}</p>
+
+          {demoDevices.length > 0 && <DeviceSelect devices={demoDevices} value={demoDevice} onChange={setDemoDevice} label="Target device" />}
 
           <div className="detail-tags">
             <span>Simulated</span>
@@ -1290,6 +1632,7 @@ function Authentication() {
             <div className={result.verified ? 'success-box' : 'error-box'}>
               <b>{result.status}</b>
               <p>{result.algorithm} · Fingerprint {result.fingerprint}</p>
+              {result.risk_category && <p>Device risk now {result.risk_score ?? '—'} ({result.risk_category})</p>}
             </div>
           )}
         </Section>
@@ -1350,11 +1693,17 @@ function Behavior() {
   const [result, setResult] = useState<any>(null);
   const [error, setError] = useState('');
   const { data: evalData } = useApi<any>('/research/evaluation');
+  const { devices, device, setDevice } = useDeviceChoice(false, false);
 
   async function run() {
     try {
       setError('');
-      setResult(await api('/analysis/behavior', { method: 'POST', body: JSON.stringify({ sample: form }) }));
+      setResult(
+        await api('/analysis/behavior', {
+          method: 'POST',
+          body: JSON.stringify({ sample: form, device_id: device || undefined })
+        })
+      );
     } catch (e: any) {
       setError(e.message);
     }
@@ -1370,6 +1719,12 @@ function Behavior() {
 
       <div className="two-col">
         <Section title="Single-sample inference">
+          <div style={{ padding: '0 18px' }}>
+            <DeviceSelect devices={devices} value={device} onChange={setDevice} label="Attribute result to device" noneLabel="No device (result not linked)" />
+            <p className="muted">
+              Telemetry values are entered by the user in the synthetic feature space. The dataset does not contain CPU, memory or session fields, so they are not populated from dataset records.
+            </p>
+          </div>
           <div className="feature-form">
             {Object.entries(form).map(([k, v]) => (
               <label key={k}>
@@ -1391,6 +1746,11 @@ function Behavior() {
               <h2><Severity value={result.classification} /></h2>
               <p>Decision score: <b>{Number(result.decision_score).toFixed(4)}</b></p>
               <p className="muted">This score is not a calibrated probability.</p>
+              {result.device_id && (
+                <p>
+                  Linked to <b>{result.device_id}</b> · risk now <b>{result.risk?.risk_score ?? '—'}</b> ({result.risk?.risk_category})
+                </p>
+              )}
               <Table
                 rows={result.unusual_features || []}
                 columns={[
@@ -1446,12 +1806,20 @@ function Behavior() {
 
 function Communication() {
   return (
-    <ScenarioPage
-      title="Communication security"
+    <>
+      <PageHeader
+        eyebrow="DETECTION LAYER"
+        title="Communication security"
+        subtitle="Device-level indicators from observed dataset flows, plus the controlled simulation scenario."
+      />
+      <DatasetCommunication />
+      <ScenarioPage
+      title="Communication scenario simulation"
       subtitle="Rule-based analysis of simulated latency, jitter, packet loss, and reconnection patterns."
       scenario="suspicious-communication"
       icon={<Radio />}
     />
+    </>
   );
 }
 
@@ -1716,23 +2084,15 @@ function Topology() {
 }
 
 function NetworkTrafficAnalysis() {
-  const categories = [
-    { category: 'Normal', records: 14272 },
-    { category: 'Spoofing', records: 1124 },
-    { category: 'Data Alteration', records: 922 }
-  ];
-  const total = categories.reduce((sum, item) => sum + item.records, 0);
-  const trafficFeatures = [
-    { feature: 'TotPkts', meaning: 'Total packets recorded', average: '7.02' },
-    { feature: 'TotBytes', meaning: 'Total bytes recorded', average: '683.73' },
-    { feature: 'Rate', meaning: 'Traffic rate feature in the dataset', average: '428.72' },
-    { feature: 'SrcLoad', meaning: 'Source-side load feature', average: '211,840.63' },
-    { feature: 'DstLoad', meaning: 'Destination-side load feature', average: '71,024.35' },
-    { feature: 'Loss', meaning: 'Packet-loss feature', average: '0.00' },
-    { feature: 'SrcJitter', meaning: 'Source-side jitter feature', average: '32.03' },
-    { feature: 'DstJitter', meaning: 'Destination-side jitter feature', average: '8.55' }
-  ];
-  const attackTotal = categories[1].records + categories[2].records;
+  const { data, error, loading } = useApi<AnyObj>('/traffic/summary');
+  if (loading) return <Loading />;
+  if (error) return <ErrorPanel error={error} />;
+  const t = data!;
+  const categories = Object.entries(t.categories as Record<string, number>).map(([category, records]) => ({ category, records }));
+  const total = t.records;
+  const attackTotal = t.attack_records;
+  const trafficFeatures = t.feature_means.map((f: any) => ({ ...f, average: Number(f.mean).toLocaleString(undefined, { maximumFractionDigits: 2 }) }));
+  const normalRecords = t.benign_records;
 
   return (
     <>
@@ -1756,13 +2116,13 @@ function NetworkTrafficAnalysis() {
 
       <div className="metrics-grid">
         <Metric label="Dataset records" value={total.toLocaleString()} icon={Activity} hint="Rows in my_data.csv" />
-        <Metric label="Dataset columns" value="45" icon={ChartNoAxesCombined} hint="Fields available for analysis" />
+        <Metric label="Dataset columns" value={t.columns} icon={ChartNoAxesCombined} hint="Fields available for analysis" />
         <Metric
           label="Normal records"
-          value={categories[0].records.toLocaleString()}
+          value={normalRecords.toLocaleString()}
           icon={ShieldCheck}
           tone="green"
-          hint={`${((categories[0].records / total) * 100).toFixed(2)}% of records`}
+          hint={`${((normalRecords / total) * 100).toFixed(2)}% of records`}
         />
         <Metric
           label="Labelled attack records"
@@ -1803,7 +2163,7 @@ function NetworkTrafficAnalysis() {
 
       <Section title="Network traffic features">
         <p className="muted">
-          Overall averages below are taken from the exploratory analysis output generated from this dataset. Values are descriptive statistics, not attack thresholds.
+          Overall averages below are computed from the dataset by the backend. Values are descriptive statistics, not attack thresholds.
         </p>
         <Table
           rows={trafficFeatures}
@@ -1815,9 +2175,33 @@ function NetworkTrafficAnalysis() {
         />
       </Section>
 
+      <Section title="Registered devices in this dataset">
+        <Table
+          rows={t.registered_devices.map((r: any) => ({
+            ...r,
+            records: r.records.toLocaleString(),
+            benign_records: r.benign_records.toLocaleString(),
+            attack_records: r.attack_records.toLocaleString(),
+            categories: Object.entries(r.categories).map(([k, v]: any) => `${k}: ${v.toLocaleString()}`).join(', ')
+          }))}
+          empty="No registered device matches a MAC address in this dataset."
+          columns={[
+            { key: 'device_id', label: 'Device ID (MAC)' },
+            { key: 'role_label', label: 'Role' },
+            { key: 'records', label: 'Flows' },
+            { key: 'benign_records', label: 'Labelled benign' },
+            { key: 'attack_records', label: 'Labelled attack' },
+            { key: 'categories', label: 'Categories' }
+          ]}
+        />
+        <p className="muted" style={{ margin: 19 }}>
+          {t.records_linked_to_registered_devices.toLocaleString()} of {total.toLocaleString()} flows involve a registered device; {t.records_not_linked.toLocaleString()} do not. {t.note}
+        </p>
+      </Section>
+
       <Section title="How to interpret this page">
         <ul className="doc-list">
-          <li><b>Normal:</b> records labelled as normal in the supplied dataset.</li>
+          <li><b>normal:</b> records labelled as normal in the supplied dataset.</li>
           <li><b>Spoofing:</b> records labelled as spoofing by the dataset.</li>
           <li><b>Data Alteration:</b> records labelled as data alteration by the dataset.</li>
           <li>The category chart shows dataset label counts; it does not itself measure model accuracy.</li>
@@ -1853,6 +2237,7 @@ function SimulationTable() {
 
   const [rows, setRows] = useState<any[]>(initialRows());
   const [running, setRunning] = useState('');
+  const { devices, device, setDevice } = useDeviceChoice();
 
   async function runScenario(id: string) {
     setRunning(id);
@@ -1860,7 +2245,7 @@ function SimulationTable() {
     try {
       const response: any = await api(`/simulations/${id}`, {
         method: 'POST',
-        body: JSON.stringify({ seed: 42 })
+        body: JSON.stringify({ seed: 42, device_id: device || undefined })
       });
       setRows(old =>
         old.map(r =>
@@ -1915,9 +2300,11 @@ function SimulationTable() {
       <div className="notice">
         <FlaskConical size={16} />
         <span>
-          <b>How to use:</b> Select Run for a scenario. The table records returned API results only after the simulation succeeds. A failed request is shown as Failed, not as a detection result.
+          <b>How to use:</b> Select Run for a scenario. The table records returned API results only after the simulation succeeds. A failed request is shown as Failed, not as a detection result. Scenario events are stored as simulated and are never counted as observed dataset traffic.
         </span>
       </div>
+
+      {devices.length > 0 && <DeviceSelect devices={devices} value={device} onChange={setDevice} label="Target device for scenarios" />}
 
       <Section
         title="Simulation scenarios"

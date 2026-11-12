@@ -114,6 +114,13 @@ export default function ImageDetection() {
       </div>
 
       <div className="notice">
+        <AlertTriangle size={16} />
+        <span>
+          <b>Not device-linked.</b> The CNN classifies 8×8 images generated from CICIoMT2024 flow features. That dataset has no MAC addresses or device identifiers, so a result cannot be attributed to a registered device.
+        </span>
+      </div>
+
+      <div className="notice">
         <ImageIcon size={18} />
         <span>
           This experimental CNN expects an 8×8 grayscale traffic image.
