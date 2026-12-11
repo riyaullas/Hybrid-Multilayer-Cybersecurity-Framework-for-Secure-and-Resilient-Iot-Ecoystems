@@ -342,12 +342,37 @@ def bootstrap_admin(db):
     if db.query(User).filter_by(username=username).first(): raise RuntimeError(f'Cannot bootstrap administrator: user {username!r} already exists with another role.')
     db.add(User(username=username,password_hash=hash_password(password),role='administrator')); audit(db,'system','user.bootstrap_admin',username); db.commit()
     return username
+# Login brute-force protection. After LOGIN_MAX_FAILURES consecutive failed passwords the account is locked for
+# LOGIN_LOCKOUT_MINUTES; the lock expires on its own. Every rejection returns the same message, so a response never
+# reveals whether a username exists or is locked.
+LOGIN_FAILED_MESSAGE='Invalid username or password, or too many failed attempts. Try again later.'
+def login_policy():
+    return max(1,int(os.getenv('LOGIN_MAX_FAILURES','5'))), max(1,int(os.getenv('LOGIN_LOCKOUT_MINUTES','15')))
+_dummy_hash=[]
+def _equalise_timing(password):
+    # Unknown usernames still pay the PBKDF2 cost, so response time does not reveal which usernames exist.
+    if not _dummy_hash: _dummy_hash.append(hash_password(secrets.token_urlsafe(16)))
+    verify_password(password,_dummy_hash[0])
+def _aware(dt): return dt if dt is None or dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 @app.post('/api/v1/auth/login')
 def login(body:LoginIn, db:Session=Depends(get_db)):
-    u=db.query(User).filter_by(username=body.username).first()
-    if not u or not verify_password(body.password,u.password_hash) or not u.active:
-        audit(db,body.username,'auth.login','', 'failure',{'reason':'invalid credentials'}); db.commit(); raise HTTPException(401,'Invalid username or password')
-    u.failed_logins=0; token=create_token(u.username,u.role,int(os.getenv('JWT_MINUTES','60'))); audit(db,u.username,'auth.login',u.username); db.commit()
+    u=db.query(User).filter_by(username=body.username).first(); now=datetime.now(timezone.utc)
+    if not u:
+        _equalise_timing(body.password)
+        audit(db,body.username,'auth.login','', 'failure',{'reason':'invalid credentials'}); db.commit(); raise HTTPException(401,LOGIN_FAILED_MESSAGE)
+    if u.locked_until and _aware(u.locked_until)<=now:  # lock period over: start a fresh count
+        u.locked_until=None; u.failed_logins=0
+    if u.locked_until:
+        # Locked: the password is not checked at all, and the attempt neither extends the lock nor counts.
+        _equalise_timing(body.password)
+        audit(db,body.username,'auth.login','', 'failure',{'reason':'account locked'}); db.commit(); raise HTTPException(401,LOGIN_FAILED_MESSAGE)
+    if not verify_password(body.password,u.password_hash) or not u.active:
+        max_failures,lock_minutes=login_policy(); u.failed_logins=(u.failed_logins or 0)+1; meta={'reason':'invalid credentials','consecutive_failures':u.failed_logins}
+        if u.failed_logins>=max_failures:
+            u.locked_until=now+timedelta(minutes=lock_minutes); u.failed_logins=0
+            audit(db,'system','auth.lockout',u.username,metadata={'failures':max_failures,'locked_minutes':lock_minutes,'locked_until':u.locked_until.isoformat()})
+        audit(db,body.username,'auth.login','', 'failure',meta); db.commit(); raise HTTPException(401,LOGIN_FAILED_MESSAGE)
+    u.failed_logins=0; u.locked_until=None; token=create_token(u.username,u.role,int(os.getenv('JWT_MINUTES','60'))); audit(db,u.username,'auth.login',u.username); db.commit()
     return {'access_token':token,'token_type':'bearer','expires_in':int(os.getenv('JWT_MINUTES','60'))*60,'user':{'username':u.username,'role':u.role}}
 @app.get('/api/v1/auth/me')
 def me(user:User=Depends(current_user)): return {'username':user.username,'role':user.role}

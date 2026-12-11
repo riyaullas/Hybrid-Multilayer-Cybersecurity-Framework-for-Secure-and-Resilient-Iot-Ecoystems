@@ -53,7 +53,7 @@ def test_login_rejects_wrong_password_and_accepts_valid_credentials(backend):
     at.text_input[0].input(backend['admin']['username'])
     at.text_input[1].input('wrong-password-value')
     ok(button(at, 'Sign in').click().run())
-    assert 'Invalid username or password' in errors(at)
+    assert any(e.startswith('Invalid username or password') for e in errors(at))
     assert 'token' not in at.session_state
     at.text_input[1].input(backend['admin']['password'])
     ok(button(at, 'Sign in').click().run())
