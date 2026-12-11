@@ -32,3 +32,12 @@ def real_local_data_is_never_modified():
     after = _fingerprint()
     assert after == before, 'A test created, changed or deleted the real backend database or device keys: ' + \
         ', '.join(sorted(set(before) ^ set(after) | {k for k in before.keys() & after.keys() if before[k] != after[k]}))
+
+
+@pytest.fixture(autouse=True)
+def fresh_login_rate_limits():
+    """Login rate limits live in process memory; give every test a clean slate."""
+    from app.login_throttle import throttle
+    throttle.reset()
+    yield
+    throttle.reset()

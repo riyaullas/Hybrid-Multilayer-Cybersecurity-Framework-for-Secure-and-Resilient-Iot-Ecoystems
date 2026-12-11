@@ -31,6 +31,9 @@ def env(tmp_path, monkeypatch):
     app.dependency_overrides[get_db] = override
     monkeypatch.setenv('LOGIN_MAX_FAILURES', '3')
     monkeypatch.setenv('LOGIN_LOCKOUT_MINUTES', '15')
+    # These tests exercise the account-level lockout; the per-source limits are covered in test_login_rate_limit.py.
+    monkeypatch.setenv('LOGIN_RATE_MAX_FAILURES_PER_ACCOUNT', '100')
+    monkeypatch.setenv('LOGIN_RATE_MAX_FAILURES_PER_SOURCE', '1000')
     with Session() as db:
         db.add(User(username='nurse', password_hash=hash_password(PASSWORD), role='analyst')); db.commit()
     yield TestClient(app), Session
@@ -127,7 +130,7 @@ def test_inactive_account_cannot_sign_in(env):
 
 def test_lockout_policy_defaults(monkeypatch):
     monkeypatch.delenv('LOGIN_MAX_FAILURES', raising=False); monkeypatch.delenv('LOGIN_LOCKOUT_MINUTES', raising=False)
-    assert main.login_policy() == (5, 15)
+    assert main.login_policy() == (20, 15)  # account-wide backstop; per-source limits stop single-source guessing at 5
 
 
 # --- production JWT secret validation --------------------------------------------------------------------

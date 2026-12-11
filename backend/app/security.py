@@ -19,32 +19,32 @@ SECRET_HELP = ('Generate one with a cryptographically secure generator, for exam
                'and store it only in the hosting platform\'s secret variables.')
 
 
-def jwt_secret_problems(secret: str | None) -> list[str]:
-    """Reasons a JWT signing secret is unsuitable for production (empty list = acceptable).
+def jwt_secret_problems(secret: str | None, name: str = 'JWT_SECRET') -> list[str]:
+    """Reasons a signing secret (JWT_SECRET, FRONTEND_PROXY_KEY) is unsuitable for production (empty list = acceptable).
 
     These checks reject missing, placeholder, short, repetitive and low-variety values. Passing them does not prove a
     value is random: a secret must still come from a cryptographically secure generator such as Python's ``secrets``.
     """
     if secret is None or not secret.strip():
-        return ['JWT_SECRET is missing or empty']
+        return [f'{name} is missing or empty']
     problems = []
     lowered = secret.lower()
     if secret in KNOWN_PLACEHOLDER_SECRETS:
-        problems.append('JWT_SECRET is a default or example value from this repository')
+        problems.append(f'{name} is a default or example value from this repository')
     elif any(word in lowered for word in PLACEHOLDER_WORDS):
-        problems.append('JWT_SECRET contains a placeholder word (' + ', '.join(w for w in PLACEHOLDER_WORDS if w in lowered) + ')')
+        problems.append(f'{name} contains a placeholder word (' + ', '.join(w for w in PLACEHOLDER_WORDS if w in lowered) + ')')
     if len(secret) < MIN_SECRET_LENGTH:
-        problems.append(f'JWT_SECRET is {len(secret)} characters; at least {MIN_SECRET_LENGTH} are required')
+        problems.append(f'{name} is {len(secret)} characters; at least {MIN_SECRET_LENGTH} are required')
     distinct = len(set(secret))
     if distinct < MIN_DISTINCT_CHARACTERS:
-        problems.append(f'JWT_SECRET uses only {distinct} distinct characters; at least {MIN_DISTINCT_CHARACTERS} are required')
+        problems.append(f'{name} uses only {distinct} distinct characters; at least {MIN_DISTINCT_CHARACTERS} are required')
     # Shannon estimate from the character frequencies: an upper bound on the real entropy, used only to reject weak values.
     counts = [secret.count(c) for c in set(secret)]
     bits = -sum(n * math.log2(n / len(secret)) for n in counts)
     if bits < MIN_ESTIMATED_BITS:
-        problems.append(f'JWT_SECRET has too little character variety (about {bits:.0f} bits estimated; at least {MIN_ESTIMATED_BITS} required)')
+        problems.append(f'{name} has too little character variety (about {bits:.0f} bits estimated; at least {MIN_ESTIMATED_BITS} required)')
     if any(secret == secret[:p] * (len(secret) // p) + secret[:len(secret) % p] for p in range(1, len(secret) // 2 + 1)):
-        problems.append('JWT_SECRET is a repeated pattern')
+        problems.append(f'{name} is a repeated pattern')
     run, longest, step = 1, 1, 0
     for a, b in zip(secret, secret[1:]):
         diff = ord(b) - ord(a)  # count runs that keep stepping the same way: abcdef, 654321
@@ -52,7 +52,7 @@ def jwt_secret_problems(secret: str | None) -> list[str]:
         step = diff
         longest = max(longest, run)
     if longest >= 6:
-        problems.append('JWT_SECRET contains a run of 6 or more sequential characters (such as abcdef or 123456)')
+        problems.append(f'{name} contains a run of 6 or more sequential characters (such as abcdef or 123456)')
     return problems
 
 
@@ -99,3 +99,14 @@ def verify_signature(public_pem: str, payload: str, signature: str) -> bool:
         key=serialization.load_pem_public_key(public_pem.encode())
         key.verify(base64.b64decode(signature),payload.encode(),padding.PSS(mgf=padding.MGF1(hashes.SHA256()),salt_length=padding.PSS.MAX_LENGTH),hashes.SHA256()); return True
     except Exception: return False
+
+
+def require_production_frontend_key(key: str | None, jwt_secret: str | None) -> None:
+    """FRONTEND_PROXY_KEY is optional; when set it must be strong and different from JWT_SECRET."""
+    if key is None:
+        return
+    problems = jwt_secret_problems(key, 'FRONTEND_PROXY_KEY')
+    if jwt_secret and key == jwt_secret:
+        problems.append('FRONTEND_PROXY_KEY must be different from JWT_SECRET')
+    if problems:
+        raise RuntimeError('DEPLOYMENT_MODE=production refuses to start: ' + '; '.join(problems) + '.\n' + SECRET_HELP)

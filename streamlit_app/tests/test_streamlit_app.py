@@ -268,8 +268,9 @@ def test_offline_backend_is_reported_without_the_address(backend, monkeypatch):
     assert unused not in _all_text(at) and ':9' not in _all_text(at)
 
 
-def test_login_lockout_through_the_streamlit_sign_in(tokens, backend):
-    """Five wrong passwords lock the account (production defaults); the correct password is then refused too."""
+def test_login_rate_limit_through_the_streamlit_sign_in(tokens, backend):
+    """Five wrong passwords from one connection block that connection for the account (production defaults);
+    the correct password is then refused from there too, but the account itself is not locked."""
     h = {'Authorization': f"Bearer {tokens['admin']['access_token']}"}
     creds = {'username': 'lockout_user', 'password': 'Lockout-test-pass-2026'}
     assert requests.post(backend['url'] + '/api/v1/auth/register', json=creds, headers=h, timeout=30).status_code == 200
@@ -278,11 +279,13 @@ def test_login_lockout_through_the_streamlit_sign_in(tokens, backend):
     for i in range(5):
         at.text_input[1].input(f'wrong-password-{i}')
         ok(button(at, 'Sign in').click().run())
+        assert errors(at) == ['Invalid username or password, or too many failed attempts. Try again later.']
     at.text_input[1].input(creds['password'])
     ok(button(at, 'Sign in').click().run())
     assert 'token' not in at.session_state
-    assert errors(at) == ['Invalid username or password, or too many failed attempts. Try again later.']
+    assert errors(at) == ['Too many failed sign-in attempts from this connection. Please wait 15 minute(s) and try again.']
     audit = requests.get(backend['url'] + '/api/v1/audit', headers=h, timeout=30).json()['items']
-    assert any(a['action'] == 'auth.lockout' and a['resource'] == 'lockout_user' for a in audit)
+    assert any(a['action'] == 'auth.rate_limit' and a['resource'] == 'lockout_user' for a in audit)
+    assert not any(a['action'] == 'auth.lockout' and a['resource'] == 'lockout_user' for a in audit)  # account not locked
     # Other accounts are unaffected.
     assert requests.post(backend['url'] + '/api/v1/auth/login', json=tokens['analyst_credentials'], timeout=30).status_code == 200

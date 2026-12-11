@@ -1,10 +1,10 @@
 from pathlib import Path
-import os, json, hashlib, secrets, time, re
+import os, json, hashlib, hmac, ipaddress, secrets, time, re
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 from io import BytesIO
 from PIL import Image, UnidentifiedImageError
-from fastapi import FastAPI, Depends, HTTPException, Header, UploadFile, File, Query
+from fastapi import FastAPI, Depends, HTTPException, Header, UploadFile, File, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -14,7 +14,8 @@ from .database import Base, engine, get_db
 from .models import User, Device, Event, Incident, Challenge, Firmware, Audit, AppSetting
 from .security import hash_password, verify_password, create_token, decode_token, new_device_keypair, sign_payload, verify_signature
 from .ml_service import infer, evaluate, FEATURES
-from . import device_catalog, device_data
+from . import device_catalog, device_data, login_throttle
+from .login_throttle import throttle
 
 Base.metadata.create_all(bind=engine)
 app=FastAPI(title='MedSecure Sentinel API', version='1.0.0', description='Synthetic healthcare IoT cybersecurity research prototype. All generated activity is simulated.')
@@ -30,8 +31,9 @@ KEY_DIR=os.getenv('DEVICE_KEY_DIR') or os.path.join(os.path.dirname(__file__),'.
 # JWT secret and closes public sign-up unless SIGNUP_MODE says otherwise. Local development is unaffected.
 PRODUCTION=os.getenv('DEPLOYMENT_MODE','development').strip().lower()=='production'
 if PRODUCTION:
-    from .security import require_production_jwt_secret
+    from .security import require_production_jwt_secret, require_production_frontend_key
     require_production_jwt_secret(os.getenv('JWT_SECRET'))
+    require_production_frontend_key(os.getenv('FRONTEND_PROXY_KEY'), os.getenv('JWT_SECRET'))
 def signup_mode():
     """'open': anyone may create an analyst account and the very first account may be an administrator (local development).
     'admin': only a signed-in administrator can create accounts. Unknown values fail closed to 'admin'."""
@@ -341,37 +343,65 @@ def bootstrap_admin(db):
     if db.query(User).filter_by(username=username).first(): raise RuntimeError(f'Cannot bootstrap administrator: user {username!r} already exists with another role.')
     db.add(User(username=username,password_hash=hash_password(password),role='administrator')); audit(db,'system','user.bootstrap_admin',username); db.commit()
     return username
-# Login brute-force protection. After LOGIN_MAX_FAILURES consecutive failed passwords the account is locked for
-# LOGIN_LOCKOUT_MINUTES; the lock expires on its own. Every rejection returns the same message, so a response never
-# reveals whether a username exists or is locked.
+# Login brute-force protection, in two layers:
+#  1. Per source (login_throttle): LOGIN_RATE_MAX_FAILURES_PER_ACCOUNT failures from one source for one username, or
+#     LOGIN_RATE_MAX_FAILURES_PER_SOURCE failures from one source overall, block that source for LOGIN_RATE_BLOCK_MINUTES
+#     (HTTP 429). The account itself stays usable from everywhere else, so one attacker cannot lock a user out.
+#  2. Per account (users.failed_logins / locked_until): LOGIN_MAX_FAILURES consecutive failures from any mix of sources
+#     lock the account for LOGIN_LOCKOUT_MINUTES. This backstop stops guessing spread across many sources.
+# Every 401 uses the same message and unknown usernames are counted like real ones, so responses never reveal
+# whether a username exists or is locked.
 LOGIN_FAILED_MESSAGE='Invalid username or password, or too many failed attempts. Try again later.'
+LOGIN_RATE_LIMIT_MESSAGE='Too many failed sign-in attempts from this connection. Please wait {minutes} minute(s) and try again.'
 def login_policy():
-    return max(1,int(os.getenv('LOGIN_MAX_FAILURES','5'))), max(1,int(os.getenv('LOGIN_LOCKOUT_MINUTES','15')))
+    return max(1,int(os.getenv('LOGIN_MAX_FAILURES','20'))), max(1,int(os.getenv('LOGIN_LOCKOUT_MINUTES','15')))
 _dummy_hash=[]
 def _equalise_timing(password):
     # Unknown usernames still pay the PBKDF2 cost, so response time does not reveal which usernames exist.
     if not _dummy_hash: _dummy_hash.append(hash_password(secrets.token_urlsafe(16)))
     verify_password(password,_dummy_hash[0])
 def _aware(dt): return dt if dt is None or dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+def login_source(request:Request, frontend_key:str|None, forwarded_ip:str|None)->str:
+    """The source used for login rate limiting.
+
+    The Streamlit frontend makes every request from its own server, so it forwards the end user's address in
+    X-MedSecure-Client-IP together with the shared FRONTEND_PROXY_KEY. The forwarded address is used only when that key
+    matches; otherwise (direct API callers, a wrong or missing key) the connection address is used.
+    """
+    trusted=os.getenv('FRONTEND_PROXY_KEY','')
+    if trusted and frontend_key and forwarded_ip and hmac.compare_digest(trusted.encode(),frontend_key.encode()):
+        try: return 'client:'+str(ipaddress.ip_address(forwarded_ip.strip()))
+        except ValueError: pass
+    return 'peer:'+(request.client.host if request.client else 'unknown')
 @app.post('/api/v1/auth/login')
-def login(body:LoginIn, db:Session=Depends(get_db)):
+def login(body:LoginIn, request:Request, db:Session=Depends(get_db),
+          x_medsecure_frontend_key:str|None=Header(default=None), x_medsecure_client_ip:str|None=Header(default=None)):
+    source=login_source(request,x_medsecure_frontend_key,x_medsecure_client_ip)
+    wait=throttle.retry_after(source,body.username)
+    if wait:
+        # Checked before the username is looked up: the answer is the same whether or not the account exists.
+        audit(db,body.username,'auth.login','', 'failure',{'reason':'rate limited','source':source}); db.commit()
+        raise HTTPException(429,LOGIN_RATE_LIMIT_MESSAGE.format(minutes=max(1,-(-wait//60))),headers={'Retry-After':str(wait)})
+    def reject(reason,meta=None):
+        triggered=throttle.record_failure(source,body.username)
+        if triggered: audit(db,'system','auth.rate_limit',body.username,metadata={'source':source,'limits':triggered,'block_minutes':login_throttle.settings()['block_seconds']//60})
+        audit(db,body.username,'auth.login','', 'failure',{'reason':reason,'source':source,**(meta or {})}); db.commit(); raise HTTPException(401,LOGIN_FAILED_MESSAGE)
     u=db.query(User).filter_by(username=body.username).first(); now=datetime.now(timezone.utc)
     if not u:
-        _equalise_timing(body.password)
-        audit(db,body.username,'auth.login','', 'failure',{'reason':'invalid credentials'}); db.commit(); raise HTTPException(401,LOGIN_FAILED_MESSAGE)
+        _equalise_timing(body.password); reject('invalid credentials')
     if u.locked_until and _aware(u.locked_until)<=now:  # lock period over: start a fresh count
         u.locked_until=None; u.failed_logins=0
     if u.locked_until:
-        # Locked: the password is not checked at all, and the attempt neither extends the lock nor counts.
-        _equalise_timing(body.password)
-        audit(db,body.username,'auth.login','', 'failure',{'reason':'account locked'}); db.commit(); raise HTTPException(401,LOGIN_FAILED_MESSAGE)
+        # Locked: the password is not checked at all, and the attempt neither extends the lock nor counts towards it.
+        _equalise_timing(body.password); reject('account locked')
     if not verify_password(body.password,u.password_hash) or not u.active:
-        max_failures,lock_minutes=login_policy(); u.failed_logins=(u.failed_logins or 0)+1; meta={'reason':'invalid credentials','consecutive_failures':u.failed_logins}
+        max_failures,lock_minutes=login_policy(); u.failed_logins=(u.failed_logins or 0)+1; meta={'consecutive_failures':u.failed_logins}
         if u.failed_logins>=max_failures:
             u.locked_until=now+timedelta(minutes=lock_minutes); u.failed_logins=0
             audit(db,'system','auth.lockout',u.username,metadata={'failures':max_failures,'locked_minutes':lock_minutes,'locked_until':u.locked_until.isoformat()})
-        audit(db,body.username,'auth.login','', 'failure',meta); db.commit(); raise HTTPException(401,LOGIN_FAILED_MESSAGE)
-    u.failed_logins=0; u.locked_until=None; token=create_token(u.username,u.role,int(os.getenv('JWT_MINUTES','60'))); audit(db,u.username,'auth.login',u.username); db.commit()
+        reject('invalid credentials',meta)
+    throttle.record_success(source,body.username)
+    u.failed_logins=0; u.locked_until=None; token=create_token(u.username,u.role,int(os.getenv('JWT_MINUTES','60'))); audit(db,u.username,'auth.login',u.username,metadata={'source':source}); db.commit()
     return {'access_token':token,'token_type':'bearer','expires_in':int(os.getenv('JWT_MINUTES','60'))*60,'user':{'username':u.username,'role':u.role}}
 @app.get('/api/v1/auth/me')
 def me(user:User=Depends(current_user)): return {'username':user.username,'role':user.role}
