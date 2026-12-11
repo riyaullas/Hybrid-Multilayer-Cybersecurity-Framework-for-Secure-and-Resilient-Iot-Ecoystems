@@ -26,13 +26,12 @@ app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=True
 # DEVICE_KEY_DIR lets a deployment keep private device keys on a persistent volume outside the code directory.
 KEY_DIR=os.getenv('DEVICE_KEY_DIR') or os.path.join(os.path.dirname(__file__),'..','device_keys'); os.makedirs(KEY_DIR,exist_ok=True)
 
-# Deployment configuration. DEPLOYMENT_MODE=production (set in Dockerfile.backend) refuses to start with the
-# development JWT secret and closes public sign-up unless SIGNUP_MODE says otherwise.
+# Deployment configuration. DEPLOYMENT_MODE=production (set in Dockerfile.backend) refuses to start without a strong
+# JWT secret and closes public sign-up unless SIGNUP_MODE says otherwise. Local development is unaffected.
 PRODUCTION=os.getenv('DEPLOYMENT_MODE','development').strip().lower()=='production'
 if PRODUCTION:
-    from . import security as _security
-    if _security.JWT_SECRET=='development-only-secret-change-me' or len(_security.JWT_SECRET)<32:
-        raise RuntimeError('DEPLOYMENT_MODE=production requires JWT_SECRET to be set to a random value of at least 32 characters.')
+    from .security import require_production_jwt_secret
+    require_production_jwt_secret(os.getenv('JWT_SECRET'))
 def signup_mode():
     """'open': anyone may create an analyst account and the very first account may be an administrator (local development).
     'admin': only a signed-in administrator can create accounts. Unknown values fail closed to 'admin'."""

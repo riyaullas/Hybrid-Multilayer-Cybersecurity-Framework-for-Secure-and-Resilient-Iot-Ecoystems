@@ -1,10 +1,66 @@
-import os, json, time, base64, hashlib, hmac
+import os, json, time, base64, hashlib, hmac, math
 from datetime import datetime, timezone
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa, padding
 from cryptography.exceptions import InvalidSignature
 
-JWT_SECRET = os.getenv('JWT_SECRET', 'development-only-secret-change-me')
+DEVELOPMENT_JWT_SECRET = 'development-only-secret-change-me'
+JWT_SECRET = os.getenv('JWT_SECRET', DEVELOPMENT_JWT_SECRET)
+
+# Placeholder values that appear in this repository's examples and must never be used in a deployment.
+KNOWN_PLACEHOLDER_SECRETS = {DEVELOPMENT_JWT_SECRET, 'replace-with-a-long-random-secret-before-use',
+                             'local-demo-secret-change-this-before-use', '<long-random-secret>'}
+PLACEHOLDER_WORDS = ('change', 'replace', 'secret', 'password', 'example', 'default', 'placeholder')
+MIN_SECRET_LENGTH = 32
+MIN_DISTINCT_CHARACTERS = 12
+MIN_ESTIMATED_BITS = 128
+SECRET_HELP = ('Generate one with a cryptographically secure generator, for example:\n'
+               '  python -c "import secrets; print(secrets.token_urlsafe(48))"\n'
+               'and store it only in the hosting platform\'s secret variables.')
+
+
+def jwt_secret_problems(secret: str | None) -> list[str]:
+    """Reasons a JWT signing secret is unsuitable for production (empty list = acceptable).
+
+    These checks reject missing, placeholder, short, repetitive and low-variety values. Passing them does not prove a
+    value is random: a secret must still come from a cryptographically secure generator such as Python's ``secrets``.
+    """
+    if secret is None or not secret.strip():
+        return ['JWT_SECRET is missing or empty']
+    problems = []
+    lowered = secret.lower()
+    if secret in KNOWN_PLACEHOLDER_SECRETS:
+        problems.append('JWT_SECRET is a default or example value from this repository')
+    elif any(word in lowered for word in PLACEHOLDER_WORDS):
+        problems.append('JWT_SECRET contains a placeholder word (' + ', '.join(w for w in PLACEHOLDER_WORDS if w in lowered) + ')')
+    if len(secret) < MIN_SECRET_LENGTH:
+        problems.append(f'JWT_SECRET is {len(secret)} characters; at least {MIN_SECRET_LENGTH} are required')
+    distinct = len(set(secret))
+    if distinct < MIN_DISTINCT_CHARACTERS:
+        problems.append(f'JWT_SECRET uses only {distinct} distinct characters; at least {MIN_DISTINCT_CHARACTERS} are required')
+    # Shannon estimate from the character frequencies: an upper bound on the real entropy, used only to reject weak values.
+    counts = [secret.count(c) for c in set(secret)]
+    bits = -sum(n * math.log2(n / len(secret)) for n in counts)
+    if bits < MIN_ESTIMATED_BITS:
+        problems.append(f'JWT_SECRET has too little character variety (about {bits:.0f} bits estimated; at least {MIN_ESTIMATED_BITS} required)')
+    if any(secret == secret[:p] * (len(secret) // p) + secret[:len(secret) % p] for p in range(1, len(secret) // 2 + 1)):
+        problems.append('JWT_SECRET is a repeated pattern')
+    run, longest, step = 1, 1, 0
+    for a, b in zip(secret, secret[1:]):
+        diff = ord(b) - ord(a)  # count runs that keep stepping the same way: abcdef, 654321
+        run = run + 1 if diff in (1, -1) and (run == 1 or diff == step) else (2 if diff in (1, -1) else 1)
+        step = diff
+        longest = max(longest, run)
+    if longest >= 6:
+        problems.append('JWT_SECRET contains a run of 6 or more sequential characters (such as abcdef or 123456)')
+    return problems
+
+
+def require_production_jwt_secret(secret: str | None) -> None:
+    """Refuse to start a production deployment with an unsuitable JWT secret."""
+    problems = jwt_secret_problems(secret)
+    if problems:
+        raise RuntimeError('DEPLOYMENT_MODE=production refuses to start: ' + '; '.join(problems) + '.\n' + SECRET_HELP)
 
 def hash_password(password: str) -> str:
     salt=os.urandom(16); digest=hashlib.pbkdf2_hmac('sha256', password.encode(), salt, 310000)
