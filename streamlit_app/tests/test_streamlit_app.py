@@ -236,3 +236,53 @@ def test_admin_creates_account_and_analyst_cannot(tokens, backend):
     assert any("Created analyst account 'examiner01'" in s.value for s in at.success)
     r = requests.post(backend['url'] + '/api/v1/auth/login', json={'username': 'examiner01', 'password': 'Examiner-pass-2026'}, timeout=30)
     assert r.status_code == 200 and r.json()['user']['role'] == 'analyst'
+
+
+# --- Security regression: infrastructure details and login lockout ----------------------------------------
+
+def _all_text(at) -> str:
+    return texts(at) + '\n'.join(str(c.value) for c in at.sidebar.caption) + '\n'.join(str(m.value) for m in at.sidebar.markdown)
+
+
+def test_backend_status_is_shown_without_the_backend_address(backend):
+    at = ok(AppTest.from_file(str(APP_DIR / 'streamlit_app.py'), default_timeout=TIMEOUT).run())
+    page_text = _all_text(at)
+    assert 'Backend: Online' in page_text
+    assert backend['url'] not in page_text and '127.0.0.1' not in page_text
+    at.text_input[0].input(backend['admin']['username'])
+    at.text_input[1].input(backend['admin']['password'])
+    ok(button(at, 'Sign in').click().run())
+    sidebar = '\n'.join(str(c.value) for c in at.sidebar.caption)
+    assert 'Backend: Online' in sidebar and backend['url'] not in _all_text(at)
+
+
+def test_offline_backend_is_reported_without_the_address(backend, monkeypatch):
+    unused = 'http://127.0.0.1:9'  # discard port: nothing listens there
+    monkeypatch.setenv('BACKEND_URL', unused)
+    at = ok(AppTest.from_file(str(APP_DIR / 'streamlit_app.py'), default_timeout=TIMEOUT).run())
+    assert 'Backend: Offline' in _all_text(at)
+    at.text_input[0].input('someone')
+    at.text_input[1].input('some-password-value')
+    ok(button(at, 'Sign in').click().run())
+    assert errors(at) == ['The MedSecure Sentinel service is offline or unreachable. Please try again shortly.']
+    assert unused not in _all_text(at) and ':9' not in _all_text(at)
+
+
+def test_login_lockout_through_the_streamlit_sign_in(tokens, backend):
+    """Five wrong passwords lock the account (production defaults); the correct password is then refused too."""
+    h = {'Authorization': f"Bearer {tokens['admin']['access_token']}"}
+    creds = {'username': 'lockout_user', 'password': 'Lockout-test-pass-2026'}
+    assert requests.post(backend['url'] + '/api/v1/auth/register', json=creds, headers=h, timeout=30).status_code == 200
+    at = ok(AppTest.from_file(str(APP_DIR / 'streamlit_app.py'), default_timeout=TIMEOUT).run())
+    at.text_input[0].input(creds['username'])
+    for i in range(5):
+        at.text_input[1].input(f'wrong-password-{i}')
+        ok(button(at, 'Sign in').click().run())
+    at.text_input[1].input(creds['password'])
+    ok(button(at, 'Sign in').click().run())
+    assert 'token' not in at.session_state
+    assert errors(at) == ['Invalid username or password, or too many failed attempts. Try again later.']
+    audit = requests.get(backend['url'] + '/api/v1/audit', headers=h, timeout=30).json()['items']
+    assert any(a['action'] == 'auth.lockout' and a['resource'] == 'lockout_user' for a in audit)
+    # Other accounts are unaffected.
+    assert requests.post(backend['url'] + '/api/v1/auth/login', json=tokens['analyst_credentials'], timeout=30).status_code == 200
