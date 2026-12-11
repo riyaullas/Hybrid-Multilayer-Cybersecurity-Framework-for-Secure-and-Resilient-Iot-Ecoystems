@@ -9,8 +9,9 @@ Browser ──► Streamlit Community Cloud ──HTTPS + login token──► F
             no models, data, keys or database                  /data volume: SQLite DB + device private keys
 ```
 
-- The **backend** is the existing FastAPI application, unchanged in behaviour. Its business logic is unchanged; the
-  only additions are deployment settings (closed sign-up, admin bootstrap, a configurable key folder, and a production mode that refuses to start with the development JWT secret).
+- The **backend** is the existing FastAPI application. Its security and ML logic is unchanged; the additions are deployment and
+  hardening settings: closed sign-up, administrator bootstrap, a configurable key folder, per-connection login rate limiting
+  with an account-level lockout backstop, and a production mode that refuses to start without a strong JWT secret.
 - The **Streamlit frontend** (`streamlit_app/`) is a separate presentation layer. It calls the backend's REST API for
   every value it shows and labels each result by its source: *dataset*, *application*, *simulation* or *risk engine*.
 - The **React frontend** is untouched and still works against a local backend as described in the README.
@@ -26,28 +27,42 @@ container image. The hosted backend starts with an empty database on its own per
 
 | Variable | Required | Value | Purpose |
 |---|---|---|---|
-| `JWT_SECRET` | **Yes** | 48+ random characters (see below) | Signs login tokens. In production mode the backend refuses to start without it. |
+| `JWT_SECRET` | **Yes** | 48 random bytes from a secure generator (see below) | Signs login tokens. In production mode the backend refuses to start if it is missing, a repository default, shorter than 32 characters, low in variety, a repeated pattern, sequential, or contains a placeholder word. |
 | `BOOTSTRAP_ADMIN_USERNAME` | First start | e.g. `admin` | Name of the first administrator. |
 | `BOOTSTRAP_ADMIN_PASSWORD` | First start | 12+ characters, chosen by you | Password of the first administrator. **Delete this variable after the first successful start.** |
 | `JWT_MINUTES` | No | `60` (default) | How long a sign-in lasts. |
+| `FRONTEND_PROXY_KEY` | **Yes, for Streamlit** | 48 random bytes, different from `JWT_SECRET` | Shared with the Streamlit app, so login limits apply to each end user rather than to the Streamlit server as a whole (see §7). Checked like `JWT_SECRET` when set. |
+| `LOGIN_RATE_MAX_FAILURES_PER_ACCOUNT` | No | `5` (default) | Failed sign-ins from one connection for one username before that connection is blocked for that username. |
+| `LOGIN_RATE_MAX_FAILURES_PER_SOURCE` | No | `20` (default) | Failed sign-ins from one connection across all usernames before the connection is blocked. |
+| `LOGIN_RATE_WINDOW_MINUTES` / `LOGIN_RATE_BLOCK_MINUTES` | No | `15` / `15` (default) | Counting window and block length for the two limits above. |
+| `LOGIN_MAX_FAILURES` | No | `20` (default) | Account-wide backstop: consecutive failed sign-ins from any mix of connections before the account is locked. |
+| `LOGIN_LOCKOUT_MINUTES` | No | `15` (default) | How long the account lock lasts; it expires on its own. |
 | `SIGNUP_MODE` | No | `admin` (production default) | `admin`: only an administrator can create accounts. `open`: public analyst sign-up (local development only). Unknown values behave as `admin`. |
 | `DEPLOYMENT_MODE` | Preset | `production` (set in `Dockerfile.backend`) | Enables the production checks above. |
 | `DATABASE_URL` | Preset | `sqlite:////data/medsecure.db` | Database on the persistent volume. |
 | `DEVICE_KEY_DIR` | Preset | `/data/device_keys` | Device private keys on the persistent volume. |
 
-Generate a JWT secret in PowerShell:
+Generate a JWT secret with a cryptographically secure generator (either command works):
 
 ```powershell
-[Convert]::ToBase64String((1..48 | ForEach-Object { Get-Random -Maximum 256 }) -as [byte[]])
+$b = New-Object byte[] 48; [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)
 ```
+
+```powershell
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+```
+
+The startup checks reject obviously weak values, but passing them does not prove a value is random. Always use one of the
+generators above, never a value you typed or invented. Do not reuse the secret anywhere else, and do not paste it into chat or e-mail.
 
 ### Streamlit Community Cloud (App settings → Secrets)
 
 ```toml
 BACKEND_URL = "https://<your-backend-domain>"
+FRONTEND_PROXY_KEY = "<the same value as the backend's FRONTEND_PROXY_KEY>"
 ```
 
-That is the only frontend setting. See `streamlit_app/.streamlit/secrets.toml.example`.
+Generate `FRONTEND_PROXY_KEY` with the same command as `JWT_SECRET`, but as a separate value. These are the only frontend settings. See `streamlit_app/.streamlit/secrets.toml.example`.
 
 ---
 
@@ -57,7 +72,7 @@ Railway provides persistent volumes and enough memory for PyTorch and the two Ra
 
 1. Sign in at railway.com with GitHub and choose **New Project → Deploy from GitHub repo → `medsecure-sentinel`**.
 2. Railway reads `railway.toml` and builds `Dockerfile.backend` (first build ≈ 5–10 minutes; image ≈ 1–1.5 GB with CPU-only PyTorch).
-3. In the service, open **Variables** and add `JWT_SECRET`, `BOOTSTRAP_ADMIN_USERNAME` and `BOOTSTRAP_ADMIN_PASSWORD`.
+3. In the service, open **Variables** and add `JWT_SECRET`, `FRONTEND_PROXY_KEY`, `BOOTSTRAP_ADMIN_USERNAME` and `BOOTSTRAP_ADMIN_PASSWORD`.
 4. Open **Settings → Volumes → Add volume**, mount path **`/data`**. This stores the database and device keys across restarts and redeploys.
 5. Open **Settings → Networking → Generate domain**. Note the `https://…up.railway.app` address.
 6. Redeploy, then check `https://<domain>/health`. It should return `{"status":"ok",…}`. The deploy log shows
@@ -83,7 +98,7 @@ Do not use a free tier whose storage resets on restart for the final demonstrati
 1. Sign in at share.streamlit.io with GitHub and click **Create app → Deploy a public app from GitHub**.
 2. Repository `medsecure-sentinel`, branch `main`, main file path **`streamlit_app/streamlit_app.py`**.
 3. **Advanced settings**: choose the newest Python version offered (tested locally with 3.14). Under **Secrets**, paste
-   `BACKEND_URL = "https://<your-backend-domain>"`.
+   `BACKEND_URL = "https://<your-backend-domain>"` and `FRONTEND_PROXY_KEY = "<same value as the backend>"`.
 4. Deploy. Streamlit installs `streamlit_app/requirements.txt` (streamlit, requests, pandas only).
 5. Optional: under **Settings → Sharing**, restrict who can view the app. The app also requires a MedSecure Sentinel sign-in.
 
@@ -104,8 +119,10 @@ The interactive admin script also works from a shell in the container (`railway 
 
 ## 5. Pre-demonstration checklist
 
-- [ ] `/health` returns `ok`; the Streamlit sidebar shows **Backend online**.
+- [ ] `/health` returns `ok`; the Streamlit sidebar shows **Backend: Online**.
 - [ ] Sign-in works, and an anonymous `POST /api/v1/auth/register` returns **403**.
+- [ ] Five wrong passwords for a test account from one browser block that browser for that account (HTTP 429, 15 minutes). The same
+      account still signs in from another network (for example a phone on mobile data), and other accounts are unaffected.
 - [ ] Device Inventory lists both dataset devices.
 - [ ] Device Authentication: verify → *Verified*; verify again → replay rejected; edited signature → *Rejected*.
 - [ ] Communication Security on the sensor → severity **High** (identity conflict with `d8:9e:f3:95:02:75`).
@@ -152,9 +169,39 @@ Streamlit's `AppTest`. Set `MEDSECURE_BACKEND_DIR` to run them against another c
   step uses them server-side to stand in for a physical device. This is a development simulation and is labelled as such in the app.
 - **Transport**: Railway, Render and Streamlit Community Cloud serve HTTPS. Login tokens are held only in the Streamlit session's
   memory and are never shown on screen.
+- **Login protection** works in two layers, so that guessing is stopped without letting one attacker lock a user out:
+  1. *Per connection* (in memory): 5 failed sign-ins from one connection for one username block that connection for that username,
+     and 20 failures from one connection across any usernames block the connection. Each block lasts 15 minutes and returns HTTP 429.
+     The account itself stays usable from every other connection. A correct password from a connection clears that connection's
+     count for the account. Logged as `auth.rate_limit`.
+  2. *Per account* (backstop, in the existing `failed_logins` and `locked_until` columns): 20 consecutive failures from any mix of connections
+     lock the account for 15 minutes. While locked, even the correct password is refused, and further attempts neither count nor extend
+     the lock. Logged as `auth.lockout`.
+
+  Unknown usernames are counted like real ones and still pay the password-hashing cost. Every 401 uses the same message,
+  so responses do not reveal which usernames exist.
+- **Which connection?** All Streamlit users reach the backend from the Streamlit server. The Streamlit app therefore forwards each user's
+  address in `X-MedSecure-Client-IP`, together with `FRONTEND_PROXY_KEY`. The backend uses the forwarded address only when the key matches.
+  Direct API callers are keyed by their connection address and cannot choose a forwarded one. **Without `FRONTEND_PROXY_KEY`, all Streamlit
+  users share one connection**, so 20 failures by anyone would block every Streamlit sign-in for 15 minutes. Set it in both places.
+- **Limits of this protection**:
+  - Streamlit documents its user address as best-effort and spoofable through proxies. Someone could therefore avoid the
+    per-connection limits by faking addresses, but they still hit the account-level backstop (20 guesses per 15 minutes per account).
+  - Someone with many connections (at least 4 at the defaults) can still lock an account by deliberately failing 20 times.
+  - Users behind one shared address (a campus network) share the 20-failure connection limit.
+  - The per-connection counters reset when the backend restarts.
+- **Infrastructure details**: the Streamlit app shows only *Backend: Online / Offline*; the backend address and connection errors
+  are never displayed.
+- **Infrastructure details**: the Streamlit app shows only *Backend: Online / Offline*; the backend address and connection errors
+  are never displayed.
 - **Single instance**: the backend uses SQLite and in-process caches, so run exactly one replica and one worker.
 - **Data provenance**: dataset results come from `datasets/my_data.csv` (historical DMP IoMT flows), and simulations are labelled
   *Simulation*. Model outputs are predictions on historical records, not confirmed attacks.
 - **Known warning**: the CICIoMT2024 network model was saved with scikit-learn 1.9.1 and is loaded with the pinned 1.8.0. The same warning
   appears in the local tests. Retraining or re-pinning is a separate decision.
-- **Interactive API docs** (`/docs`) remain reachable on the backend URL; every data endpoint still requires a token.
+- **Interactive API docs** (`/docs`) remain reachable on the backend URL; every data endpoint still requires a token. The backend
+  address is not secret: anyone who learns it can reach the login endpoint, which is protected by the limits above.
+- **Proxy headers**: the container starts uvicorn with `--proxy-headers --forwarded-allow-ips='*'`, so the connection address comes from
+  the platform's `X-Forwarded-For`. How Railway or Render populate that header has not been verified here. If a platform passes through
+  client-supplied values, direct API callers could vary their apparent address. The account-level backstop still applies.
+  Uvicorn's `FORWARDED_ALLOW_IPS` variable can narrow which proxies are trusted.

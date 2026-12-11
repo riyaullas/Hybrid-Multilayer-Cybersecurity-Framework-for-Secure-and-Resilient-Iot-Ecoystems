@@ -8,8 +8,8 @@ Most `/api/v1` endpoints require `Authorization: Bearer <access_token>`.
 |---|---|---|---|
 | GET | `/health` | Public | Liveness check |
 | GET | `/ready` | Public | Database readiness |
-| POST | `/api/v1/auth/register` | Public/local | Create first local account; later registration is analyst-only |
-| POST | `/api/v1/auth/login` | Public | Verify credentials and issue JWT |
+| POST | `/api/v1/auth/register` | Public/local, or Administrator | `SIGNUP_MODE=open` (local default): create the first account, later accounts are analyst-only. `SIGNUP_MODE=admin` (production default): only a signed-in administrator can create analyst or administrator accounts |
+| POST | `/api/v1/auth/login` | Public | Verify credentials and issue JWT. Repeated failures from one connection return 429 with `Retry-After`; 20 consecutive failures lock the account temporarily. Every 401 uses the same message. The Streamlit frontend may send `X-MedSecure-Client-IP` with `X-MedSecure-Frontend-Key` |
 | GET | `/api/v1/auth/me` | Authenticated | Current user |
 | GET | `/api/v1/dashboard` | Authenticated | Persisted aggregates and recent records |
 | GET/POST | `/api/v1/devices` | Authenticated / administrator for create | List/filter devices; register a device whose ID comes from the device dataset (unknown IDs return 422, already-registered IDs return 409) |

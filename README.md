@@ -287,6 +287,7 @@ npm run build
 ## Security notes and limitations
 
 - Passwords are hashed with PBKDF2-HMAC-SHA256 and a per-password random salt. Sessions use expiring HS256 JWT bearer tokens; configure a strong secret and use TLS before any deployment.
+- Repeated failed sign-ins are rate-limited per connection (5 per username, 20 overall, 15-minute blocks), with an account-wide lockout after 20 failures as a backstop. In production mode (`DEPLOYMENT_MODE=production`) the API refuses to start without a strong `JWT_SECRET`. See the [deployment guide](docs/deployment.md).
 - Demonstration device private keys are generated locally in `backend/device_keys/` with restrictive file permissions. The simulated signing endpoint is educational and is not a real device trust boundary.
 - The audit trail is append-oriented but not tamper-proof.
 - Most configuration is read-only in the UI; a subset can be changed through administrator APIs.

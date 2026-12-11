@@ -12,7 +12,9 @@
 
 | Threat | Prototype control | Limitation |
 |---|---|---|
-| Password guessing | PBKDF2 password hashes; bearer JWT expiry | Per-account lockout/rate limiting is not fully implemented |
+| Password guessing and password spraying | PBKDF2 password hashes; bearer JWT expiry; per-connection limits (5 failures per connection and username, 20 per connection, 15-minute blocks); account-wide backstop lockout (20 failures); identical responses for unknown, wrong and locked accounts | Limits are in memory and reset on restart; forwarded user addresses from Streamlit are best-effort |
+| Deliberate lockout of another user | Per-connection blocks leave the account usable from other connections; the account-wide lock needs 20 failures, so at least 4 connections at the defaults | An attacker with many connections can still lock an account for 15 minutes; users behind one shared address share a connection limit |
+| Weak token-signing secret | Production mode refuses to start with a missing, default, short, low-variety, repeated, sequential or placeholder `JWT_SECRET` | The checks cannot prove randomness; the secret must come from a secure generator |
 | Forged device identity | RSA-PSS signature verification | Local simulated signer does not prove hardware identity |
 | Replay of a valid challenge | One-time consumed challenge and expiry | Local SQLite concurrency is not a distributed replay store |
 | Abnormal telemetry | Isolation Forest + transparent feature deviation explanation | Trained/evaluated on synthetic data only |
