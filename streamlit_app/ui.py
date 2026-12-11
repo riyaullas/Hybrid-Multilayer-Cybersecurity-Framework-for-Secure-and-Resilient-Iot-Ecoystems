@@ -70,6 +70,11 @@ def call(fn: Callable[..., Any], *args, quiet: bool = False, **kwargs) -> Any:
         return None
 
 
+def backend_status() -> str:
+    """Connection indicator only: the backend address is deployment configuration and is never displayed."""
+    return '🟢 Backend: Online' if api.health() else '🔴 Backend: Offline'
+
+
 def is_admin() -> bool:
     return (st.session_state.get('user') or {}).get('role') == 'administrator'
 

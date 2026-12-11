@@ -60,7 +60,8 @@ def request(method: str, path: str, *, auth: bool = True, **kwargs) -> Any:
     try:
         response = _session().request(method, url, headers=headers, timeout=TIMEOUT, **kwargs)
     except requests.RequestException as exc:
-        raise ApiError(0, f'Backend unreachable at {backend_url()}: {exc.__class__.__name__}')
+        # The backend address is deployment configuration; it is never shown to users.
+        raise ApiError(0, 'The MedSecure Sentinel service is offline or unreachable. Please try again shortly.')
     if response.status_code == 401 and auth:
         st.session_state.pop('token', None)  # expired or revoked: force a fresh sign-in
     if not response.ok:

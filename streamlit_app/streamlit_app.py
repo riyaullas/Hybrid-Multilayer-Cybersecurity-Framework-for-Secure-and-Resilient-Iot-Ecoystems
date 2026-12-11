@@ -27,7 +27,7 @@ def login_page() -> None:
                 api.login(username.strip(), password)
                 st.rerun()
             except api.ApiError as exc:
-                st.error(exc.detail if exc.status else f'Cannot reach the backend. {exc.detail}')
+                st.error(exc.detail)
         st.caption('Accounts are created by a MedSecure Sentinel administrator. Public sign-up is disabled on the hosted demo.')
     with right:
         st.markdown('#### About this demonstration')
@@ -41,8 +41,7 @@ def login_page() -> None:
         )
         ui.note('Research prototype. Results come from historical datasets, in-app operations or clearly labelled '
                 'simulations. Model outputs are predictions, not confirmed real-world attacks.')
-        h = api.health()
-        st.caption(f"Backend: {'online' if h else 'unreachable'} · {api.backend_url()}")
+        st.caption(ui.backend_status())
 
 
 def sidebar() -> None:
@@ -55,8 +54,7 @@ def sidebar() -> None:
             api.logout()
             st.rerun()
         st.divider()
-        h = api.health()
-        st.caption(('🟢 Backend online' if h else '🔴 Backend unreachable') + f' · `{api.backend_url()}`')
+        st.caption(ui.backend_status())
         st.caption('Data shown comes only from the MedSecure Sentinel API.')
 
 
