@@ -115,12 +115,15 @@ medsecure-sentinel/
 │   ├── scripts/             create_admin.py, train_model.py
 │   └── tests/               pytest suite and fixtures
 ├── frontend/                React + TypeScript + Vite user interface
+├── streamlit_app/           Streamlit frontend for the hosted demonstration (calls the backend API)
 ├── ml_image_detection/      CNN and tabular-model training pipeline and reports
 ├── ml_model/                Random Forest vs SVM comparison models and results
 ├── datasets/                IoMT dataset used for device registration and analysis
 ├── network_traffic_results/ Dataset summaries and feature-correlation outputs
 ├── data/                    Sample inputs and generated experiment outputs
 ├── docs/                    Architecture, threat model, API, evaluation and user guide
+├── Dockerfile.backend       Backend image for hosted deployment (Railway / Render)
+├── railway.toml             Railway build and health-check settings
 └── docker-compose.yml
 ```
 
@@ -184,6 +187,13 @@ Open http://localhost:5173 and sign in with the administrator account.
 ```bash
 JWT_SECRET=<long-random-secret> docker compose up --build
 ```
+
+### Hosted demonstration (Streamlit)
+
+A separate Streamlit frontend (`streamlit_app/`) presents the core modules through the same backend API, for a hosted demonstration.
+The backend is deployed on Railway or Render from `Dockerfile.backend` with a persistent volume. The frontend runs on Streamlit Community Cloud.
+Public sign-up is closed there, and the first administrator is created from deployment secrets.
+See the [deployment guide](docs/deployment.md) for the architecture, environment variables and step-by-step instructions.
 
 ## Demonstration walkthrough
 
@@ -304,6 +314,7 @@ npm run build
 | [API documentation](docs/api-documentation.md) | Endpoint reference |
 | [Research evaluation](docs/research-evaluation.md) | Evaluation method and metrics |
 | [User guide](docs/user-guide.md) | Step-by-step usage |
+| [Deployment guide](docs/deployment.md) | Hosting the backend and the Streamlit frontend, settings and security |
 | [ML pipeline](ml_image_detection/README.md) | CNN and tabular-model training pipeline |
 
 ---
