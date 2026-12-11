@@ -1,39 +1,151 @@
 # MedSecure Sentinel
 
-**Official project title:** *A Hybrid Multilayer Cybersecurity Framework for Secure and Resilient IoT Ecosystems*  
-**Tagline:** Intelligent Security for Resilient IoT Ecosystems
+### A Hybrid Multilayer Cybersecurity Framework for Secure and Resilient IoT Ecosystems
 
-MedSecure Sentinel is a software-only academic research prototype for examining multilayer security controls in a **simulated healthcare IoT environment**. It combines RSA-PSS challenge-response, synthetic telemetry anomaly detection with Isolation Forest, transparent communication indicators, credential-misuse scenarios, firmware digest/version checks, explainable prototype risk scoring, incidents, and audit records.
+*Intelligent Security for Resilient IoT Ecosystems*
 
-> **Research and safety boundary:** This is not a clinical system and has not been validated for hospital deployment. Devices, IP addresses, telemetry, and attacks are synthetic. Communication anomalies are not proof of a man-in-the-middle attack. Risk weights are initial assumptions, not calibrated probabilities. No uploaded firmware is executed.
+![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-backend-009688?logo=fastapi&logoColor=white)
+![React](https://img.shields.io/badge/React-TypeScript-61DAFB?logo=react&logoColor=black)
+![scikit-learn](https://img.shields.io/badge/scikit--learn-1.8.0-F7931E?logo=scikitlearn&logoColor=white)
+![PyTorch](https://img.shields.io/badge/PyTorch-CNN-EE4C2C?logo=pytorch&logoColor=white)
 
-## Architecture
+MedSecure Sentinel is an academic research prototype that applies multilayer security controls to a **simulated healthcare IoT (IoMT) environment**. It combines cryptographic device authentication, machine-learning-based anomaly and intrusion detection, communication and credential monitoring, firmware integrity checks, and an explainable trust and risk engine in a single web application, backed by incident management and a full audit trail.
 
-- `frontend/`: React + TypeScript + Vite responsive operations UI.
-- `backend/`: FastAPI, SQLAlchemy, SQLite, cryptography, scikit-learn, synthetic scenario APIs.
-- `docs/`: architecture, threat model, API overview, research evaluation, and user guide.
-- `data/`: sample and generated experiment outputs.
+> **Research and safety boundary:** this is not a clinical system and has not been validated for hospital deployment. Devices, IP addresses, telemetry and attack scenarios are synthetic or drawn from public research datasets. Communication anomalies are not proof of a man-in-the-middle attack, risk weights are initial assumptions rather than calibrated probabilities, and uploaded firmware is never executed.
 
-## Requirements
+---
 
-- Python 3.11+ (tested with Python 3.13 in the authoring environment)
-- Node.js 20+ and npm
-- Internet access for first-time npm/pip dependency installation; runtime scenarios can operate locally after installation.
+## Table of contents
 
-## Backend setup
+- [Key features](#key-features)
+- [Security layers](#security-layers)
+- [Machine-learning models](#machine-learning-models)
+- [Technology stack](#technology-stack)
+- [Repository structure](#repository-structure)
+- [Getting started](#getting-started)
+- [Demonstration walkthrough](#demonstration-walkthrough)
+- [Application pages](#application-pages)
+- [API reference](#api-reference)
+- [Risk model](#risk-model)
+- [Testing](#testing)
+- [Security notes and limitations](#security-notes-and-limitations)
+- [Troubleshooting](#troubleshooting)
+- [Documentation](#documentation)
 
-Open a terminal in `medsecure-sentinel/backend`:
+---
+
+## Key features
+
+- **Device authentication** using RSA-PSS challenge-response with single-use challenges.
+- **Behavioural anomaly detection** on device telemetry with an Isolation Forest.
+- **Network-traffic intrusion detection** with a Random Forest trained on CICIoMT2024.
+- **Image-based intrusion detection** with a convolutional neural network that classifies network flows rendered as 8×8 grayscale images.
+- **Model comparison** of Random Forest and SVM classifiers on an IoMT traffic dataset.
+- **Communication, credential-misuse and firmware-integrity monitoring** through reproducible attack scenarios.
+- **Explainable trust and risk engine** that reports per-layer contributions and coverage.
+- **Incident workflow, audit logging and research evaluation** dashboards.
+- **Dataset-linked device inventory**, where device IDs are selected from the IoMT dataset rather than typed in by hand.
+
+## Security layers
+
+| Layer | Mechanism | Weight |
+|---|---|---|
+| Authentication | RSA-PSS challenge-response signature verification | 25% |
+| Behaviour | Isolation Forest anomaly detection on telemetry | 20% |
+| Communication | Latency, jitter, packet-loss and reconnect thresholds | 20% |
+| Credential misuse | Failed-attempt rate within a sliding window | 15% |
+| Firmware integrity | SHA-256 digest and minimum-version / rollback checks | 20% |
+
+## Machine-learning models
+
+| Model | Task | Dataset | Recorded result |
+|---|---|---|---|
+| Isolation Forest | Telemetry anomaly detection | Synthetic telemetry generated by the project | See `data/generated/synthetic_evaluation.json` |
+| Random Forest | Binary flow classification (Attack / Benign) | CICIoMT2024 Wi-Fi/MQTT, 381,815 train / 81,267 test rows | Accuracy 98.67%, macro F1 98.66% |
+| CNN (`SmallCNN`) | Classification of 8×8 traffic images | Images generated from CICIoMT2024 flows, 5,000 held-out test images | Accuracy 94.66% (Attack recall 98.5%, Benign recall 90.8%) |
+| Random Forest vs SVM | Traffic classification comparison | IoMT dataset (`datasets/my_data.csv`) | Random Forest 93.93%, SVM 69.30% accuracy |
+
+### Network-traffic detection (Random Forest)
+
+The **Network Traffic AI** page classifies a single network flow as `Attack` or `Benign`.
+
+- **Model files:** `backend/app/network_model/random_forest.joblib` (100 trees) and `preprocessing.joblib`, which holds the 45 feature names and the median `SimpleImputer` fitted on the training split.
+- **Data:** the CICIoMT2024 Wi-Fi/MQTT binary subset. A train/test overlap audit found no shared rows.
+- **Service and API:** `backend/app/network_detection.py` serves `POST /api/v1/analysis/network-traffic`, which takes `{"sample": {<45 features>}}`, requires authentication and writes every prediction to the audit log.
+- **Evaluation:** `ml_image_detection/reports/tabular/random_forest_metrics.json`. `backend/tests/test_network_detection.py` reproduces the recorded metrics exactly when the test CSV is available; set `MEDSECURE_CICIOMT_TEST_CSV` to its location.
+- **Scripts:** `ml_image_detection/train_tabular_models.py` (training) and `ml_image_detection/validate_network_model.py` (evaluation).
+- **Version note:** the model files were saved with scikit-learn 1.9.1. The application pins 1.8.0 because the SVM comparison model cannot be loaded by 1.9.x. Under 1.8.0 the Random Forest reproduces the recorded test-set predictions exactly and logs a single `InconsistentVersionWarning` when it loads.
+
+### Image-based detection (CNN)
+
+The **Image-Based Detection** page classifies generated network-traffic images as `Attack` or `Benign`.
+
+- **Model:** `backend/app/image_detection/cnn_model.pt`, a PyTorch `SmallCNN` checkpoint for 8×8 grayscale input.
+- **Service:** `backend/app/image_detection/cnn_service.py` loads the model on CPU, converts the upload to grayscale, scales pixels to `[0, 1]` (matching training) and returns class probabilities.
+- **API:** `POST /api/v1/image-detection/predict` accepts a multipart upload (field `file`) of an 8×8 PNG or JPEG up to 2 MB. It requires authentication and logs each prediction. PyTorch is imported on first use, so the rest of the API starts even if PyTorch is unavailable.
+- **Data pipeline:** `ml_image_detection/` builds the images from CICIoMT2024 CSVs: `prepare_dataset.py` → `filter_dataset.py` → `generate_images.py` → `train_cnn.py`. `generate_images.py` maps 64 MinMax-scaled flow features onto an 8×8 image. Raw CSVs and generated images are not committed; see [`ml_image_detection/README.md`](ml_image_detection/README.md).
+- **Limitations:** the CNN only accepts images produced by this pipeline. It cannot classify photographs or raw flow records, because the train-split scaler is not stored with the model.
+
+To check the CNN against locally generated images:
+
+```bash
+python ml_image_detection/check_cnn.py   # set MEDSECURE_IMAGE_ROOT if the images are stored elsewhere
+```
+
+## Technology stack
+
+| Area | Technologies |
+|---|---|
+| Frontend | React, TypeScript, Vite |
+| Backend | FastAPI, SQLAlchemy, SQLite, Pydantic |
+| Security | `cryptography` (RSA-PSS), PBKDF2-HMAC-SHA256 password hashing, JWT (HS256) |
+| Machine learning | scikit-learn, PyTorch, NumPy, pandas, Pillow |
+| Tooling | pytest, Docker Compose |
+
+## Repository structure
+
+```text
+medsecure-sentinel/
+├── backend/                 FastAPI application
+│   ├── app/
+│   │   ├── image_detection/ CNN service and model checkpoint
+│   │   ├── network_model/   Random Forest model and preprocessing artefacts
+│   │   └── network_detection.py
+│   ├── scripts/             create_admin.py, train_model.py
+│   └── tests/               pytest suite and fixtures
+├── frontend/                React + TypeScript + Vite user interface
+├── ml_image_detection/      CNN and tabular-model training pipeline and reports
+├── ml_model/                Random Forest vs SVM comparison models and results
+├── datasets/                IoMT dataset used for device registration and analysis
+├── network_traffic_results/ Dataset summaries and feature-correlation outputs
+├── data/                    Sample inputs and generated experiment outputs
+├── docs/                    Architecture, threat model, API, evaluation and user guide
+└── docker-compose.yml
+```
+
+## Getting started
+
+### Prerequisites
+
+- Python 3.11 or later
+- Node.js 20 or later, with npm
+- Internet access for the first dependency installation (PyTorch is a large download, about 200 MB)
+
+### 1. Backend
+
+From the `backend/` directory:
 
 ```bash
 python -m venv .venv
 # Windows PowerShell: .venv\Scripts\Activate.ps1
-# macOS/Linux: source .venv/bin/activate
-python -m pip install -r requirements.txt   # includes torch + Pillow for the CNN (~200 MB download)
+# macOS / Linux:      source .venv/bin/activate
+python -m pip install -r requirements.txt
 ```
 
-Copy `.env.example` to `.env` and set a long random `JWT_SECRET`. The current application reads environment variables from the process; if you use a `.env` file, export/load its values in your shell or install a dotenv loader and enable it. Defaults are for local development only.
+Copy `.env.example` to `.env` and set a long random `JWT_SECRET`. The application reads configuration from environment variables, so load the `.env` values into your shell (or use a dotenv loader) before starting the API. The defaults are intended for local development only.
 
-Create a development administrator (the password is entered interactively and is never printed):
+Create an administrator account (the password is entered interactively and is never printed):
 
 ```bash
 python scripts/create_admin.py
@@ -45,144 +157,155 @@ Start the API:
 uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-- API health: http://localhost:8000/health
-- Readiness: http://localhost:8000/ready
-- Swagger docs: http://localhost:8000/docs
+| Endpoint | URL |
+|---|---|
+| Health | http://localhost:8000/health |
+| Readiness | http://localhost:8000/ready |
+| Interactive API docs (Swagger) | http://localhost:8000/docs |
 
-The SQLite database is created at `backend/medsecure.db` on first startup. For a custom location, set `DATABASE_URL` before starting the API.
+The SQLite database is created at `backend/medsecure.db` on first start. Set `DATABASE_URL` to use a different location.
 
-## Frontend setup
+### 2. Frontend
 
-Open a second terminal in `medsecure-sentinel/frontend`:
+From the `frontend/` directory, in a second terminal:
 
 ```bash
 npm install
 npm run dev
 ```
 
-Open http://localhost:5173 and sign in with the administrator credentials you created above. The frontend API default is `http://localhost:8000/api/v1`; override with `VITE_API_URL` if needed. The backend accepts browser requests from ports 5173–5175 on `localhost` and `127.0.0.1`. For any other origin, set `FRONTEND_ORIGINS` to a comma-separated list, for example `FRONTEND_ORIGINS=http://localhost:3000`, before starting the API.
+Open http://localhost:5173 and sign in with the administrator account.
 
-## First-run demo sequence
+- The frontend calls `http://localhost:8000/api/v1` by default; override it with `VITE_API_URL`.
+- The backend accepts browser requests from ports 5173–5175 on `localhost` and `127.0.0.1`. For other origins, set `FRONTEND_ORIGINS` to a comma-separated list (for example `FRONTEND_ORIGINS=http://localhost:3000`) before starting the API.
+
+### Docker (optional)
+
+```bash
+JWT_SECRET=<long-random-secret> docker compose up --build
+```
+
+## Demonstration walkthrough
 
 1. Sign in as the administrator.
-2. Open **Device Inventory** and use the backend seed endpoint to create sample devices (see below), or register a device in the UI.
-3. To seed the default set, call the authenticated endpoint `POST /api/v1/seed` with the admin token. Example:
+2. Add devices: either seed the sample set with the authenticated `POST /api/v1/seed` endpoint, or open **Device Inventory → Register device** and pick an ID from **Select Device ID**.
 
-```bash
-curl -X POST http://localhost:8000/api/v1/seed -H "Authorization: Bearer YOUR_TOKEN"
-```
+   ```bash
+   curl -X POST http://localhost:8000/api/v1/seed -H "Authorization: Bearer <token>"
+   ```
 
-4. Open **Guided Demo Lab** and execute scenarios A–H.
-5. Review changes in **Security Incidents**, **Trust & Risk Engine**, **Audit Logs**, and **Research Evaluation**.
-6. Use the authentication page to generate a challenge, simulate local signing, and verify. Modify the signature before verification to demonstrate rejection.
+3. In **Device Authentication**, generate a challenge, sign it with the simulated device signer and verify it. Change one character of the signature to show that verification is rejected.
+4. In **Guided Demo Lab**, run the eight scenarios: normal operation, invalid signature, credential misuse, abnormal behaviour, suspicious communication, tampered firmware, firmware downgrade and a combined multilayer attack.
+5. Review the effects in **Security Incidents**, **Trust & Risk Engine** and **Audit Logs**.
+6. Submit flows in **Network Traffic AI** and traffic images in **Image-Based Detection**, then compare classifiers in **Model Comparison** and **Simulation Table**.
+7. Open **Research Evaluation** to review the evaluation metrics, noting that the behavioural benchmark is synthetic and not a real-world performance claim.
 
-A first registered account is allowed to choose a role when no users exist, so create the administrator only in a trusted local environment. Once a user exists, public registration cannot create another administrator. For a shared or public deployment, disable public registration and implement a controlled administrator provisioning workflow before use.
+### Dataset-linked device registration
 
-## Model and research scripts
+Device IDs come from the IoMT dataset (`datasets/my_data.csv`) instead of manual entry:
 
-```bash
-cd backend
-python scripts/train_model.py
-pytest -q
-```
+- Each distinct MAC address in `SrcMac` / `DstMac` is one device, and its MAC address (lower case, colon-separated) is the Device ID.
+- The IP address is taken from the dataset; device type, manufacturer, firmware version and location are entered by the administrator.
+- MAC addresses whose records are all attack traffic belong to the attacker host and are not offered.
+- Registered IDs are removed from the list. The backend rejects IDs that are not in the dataset (422) and IDs that are already registered (409), and a unique index prevents concurrent duplicate registrations.
+- Device signing keys are stored in `backend/device_keys/`, with `:` replaced by `-` in file names.
 
-The training/evaluation script writes a reproducible JSON summary to `data/generated/synthetic_evaluation.json`. The Isolation Forest is trained on generated normal samples and evaluated against held-out normal plus separately generated abnormal samples. The result measures only the artificial distribution produced by this project.
+The first account created when no users exist may choose its role, so create the administrator only in a trusted local environment. Once a user exists, public registration cannot create another administrator.
 
-## API areas
+## Application pages
+
+| Group | Pages |
+|---|---|
+| Operations | Overview, Device Inventory, Network Topology, Security Incidents, Audit Logs |
+| Security layers | Device Authentication, Behavioral AI Lab, Communication Security, Credential Monitoring, Firmware Integrity, Trust & Risk Engine |
+| Traffic intelligence | Network Traffic Analysis, Network Traffic AI, Image-Based Detection |
+| Research | Guided Demo Lab, Simulation Table, Research Evaluation, Model Comparison |
+| System | Settings, About Project |
+
+## API reference
+
+All endpoints require a bearer token except health, readiness, registration and login. Full request and response schemas are available at `/docs` and in [`docs/api-documentation.md`](docs/api-documentation.md).
 
 | Prefix | Purpose |
 |---|---|
 | `/api/v1/auth/*` | Registration, login, current user |
-| `/api/v1/dashboard` | Persisted dashboard aggregates |
+| `/api/v1/dashboard` | Dashboard aggregates |
 | `/api/v1/devices` | Device inventory and state |
-| `/api/v1/devices/available` | Unregistered device IDs from the device dataset |
+| `/api/v1/devices/available` | Unregistered device IDs from the dataset |
 | `/api/v1/authentication/*` | RSA-PSS challenge-response |
-| `/api/v1/analysis/behavior*` | Isolation Forest inference/evaluation |
+| `/api/v1/analysis/behavior*` | Isolation Forest inference and evaluation |
+| `/api/v1/analysis/network-traffic` | Random Forest classification of a 45-feature flow |
+| `/api/v1/image-detection/predict` | CNN classification of an 8×8 traffic image |
 | `/api/v1/simulations/{scenario}` | Reproducible security scenarios |
 | `/api/v1/risk/*` | Explainable risk recalculation |
 | `/api/v1/incidents` | Incident status workflow |
-| `/api/v1/topology` | Synthetic device graph |
-| `/api/v1/research/*` | Synthetic evaluation metrics |
+| `/api/v1/topology` | Device graph |
+| `/api/v1/research/*` | Evaluation metrics |
 | `/api/v1/audit` | Recent audit entries |
-| `/api/v1/settings` | Read prototype configuration |
+| `/api/v1/settings` | Prototype configuration |
 | `/api/v1/export/devices` | CSV device export |
-| `/api/v1/analysis/network-traffic` | Random Forest (CICIoMT2024) classification of one 45-feature network flow |
-| `/api/v1/image-detection/predict` | CNN classification of an uploaded 8×8 traffic image |
-
-All API data are authenticated except health/readiness and registration/login. Interactive API docs provide request/response schemas.
-
-## Dataset-based device registration
-
-Device IDs are not typed in by hand. The **Register device** form in **Device Inventory** offers a searchable **Select Device ID** list that the backend builds from `datasets/my_data.csv`:
-
-- The dataset has no dedicated device-ID column, so each distinct MAC address in `SrcMac`/`DstMac` is one device and its MAC address (lower case, colon-separated) is the Device ID.
-- The IP address is taken from the dataset. Device type, manufacturer, firmware version and location are not in the dataset and are entered by the administrator.
-- A MAC address whose records are all labelled attack traffic is the attacker host in the capture and is not offered.
-- IDs that are already registered are removed from the list. The backend rejects IDs that are not in the dataset (422) and already-registered IDs (409); the unique index on `devices.device_id` also rejects simultaneous duplicate registrations.
-- Devices registered before this change (for example `SIM-006`) are kept unchanged.
-
-Device signing keys for MAC-based IDs are stored in `backend/device_keys/` with `:` replaced by `-` in the file name.
-
-## Network-traffic detection (Random Forest module)
-
-The **Network Traffic AI** page (`/network-detection`) classifies a single network flow as `Attack` or `Benign`. It is a different page from **Network Traffic Analysis** (`/network-traffic`), which summarises the DMP IoMT dataset.
-
-- **Model:** `backend/app/network_model/random_forest.joblib`, 100 trees. `preprocessing.joblib` holds the 45 feature names and the median `SimpleImputer` fitted on the training split.
-- **Training data:** the CICIoMT2024 Wi-Fi/MQTT binary subset, 381,815 training rows and 81,267 test rows. The train/test overlap audit found no shared rows.
-- **Service and API:** `backend/app/network_detection.py`. `POST /api/v1/analysis/network-traffic` takes `{"sample": {<45 features>}}`. It requires a login token and writes each prediction to the audit log.
-- **Recorded evaluation:** `ml_image_detection/reports/tabular/random_forest_metrics.json` gives test accuracy 0.98669 and macro F1 0.98660. `backend/tests/test_network_detection.py` reproduces this exactly whenever the test CSV is available. Point `MEDSECURE_CICIOMT_TEST_CSV` at it if it isn't at `D:\MedSecure-ML\data\binary_evaluation\test.csv`.
-- **Scripts:** `ml_image_detection/train_tabular_models.py` (training) and `validate_network_model.py` (evaluation).
-- **Version note:** the model files were saved with scikit-learn 1.9.1, but the app pins 1.8.0 because Ruchita's SVM can't be loaded by 1.9.x. Under 1.8.0 the model reproduces the recorded test-set predictions exactly; it just logs `InconsistentVersionWarning` once when it loads. The original files are kept unchanged.
-
-## Image-based detection (CNN module)
-
-The **Image-Based Detection** page (`/image-detection`) classifies generated network-traffic images as `Attack` or `Benign` using a small convolutional neural network.
-
-- **Model:** `backend/app/image_detection/cnn_model.pt`, a PyTorch `SmallCNN` checkpoint with classes `Attack`/`Benign` and an image side of 8.
-- **Service:** `backend/app/image_detection/cnn_service.py`. It loads the model on CPU, converts the upload to grayscale and scales pixels to `[0, 1]` (the same preprocessing as `train_cnn.py`), then returns the class probabilities.
-- **API:** `POST /api/v1/image-detection/predict`, a multipart upload with field `file`. It needs a bearer token and accepts an 8×8 PNG or JPEG of at most 2 MB. Each prediction is written to the audit log. PyTorch is imported on the first request, so the rest of the API still starts if PyTorch is missing.
-- **Data pipeline:** `ml_image_detection/` contains the scripts that build the images from CICIoMT2024 Wi-Fi/MQTT CSVs: `prepare_dataset.py` → `filter_dataset.py` → `generate_images.py` → `train_cnn.py`. `generate_images.py` maps 64 MinMax-scaled flow features (fitted on the train split) onto an 8×8 grayscale image. The raw CSVs and generated images are not committed. See `ml_image_detection/README.md`.
-- **Recorded evaluation:** `ml_image_detection/reports/classification_report.json` reports accuracy 0.9466 on 5,000 held-out test images, with Attack recall 0.985 and Benign recall 0.908.
-- **Limitations:** the CNN only accepts images produced by this pipeline. It cannot classify photographs or raw flow records, because the train-split scaler is not stored with the model. A prediction is a research output, not proof of an attack.
-
-Run the CNN check against your own generated images:
-
-```bash
-python ml_image_detection/check_cnn.py   # set MEDSECURE_IMAGE_ROOT to point at output/images if they live elsewhere
-```
-
-`backend/tests/test_image_detection.py` covers the service and API. It runs real predictions on two generated test images in `backend/tests/fixtures/`.
 
 ## Risk model
 
-Initial layer weights: authentication 25%, behavior 20%, communication 20%, credential misuse 15%, firmware integrity 20%. For each evaluated layer, only the **latest** detector event contributes a risk value (Info 0, Low 15, Medium 40, High 75, Critical 100). Older events stay in the audit trail but don't override the newest result. The aggregate is the weighted mean over **evaluated** layers only; coverage is the sum of evaluated layer weights. Unevaluated layers are reported explicitly, not silently treated as safe. Trust = 100 − risk. This is an illustrative scoring policy, not a validated compromise probability.
+Each security layer contributes a weighted risk value (weights in [Security layers](#security-layers)). For every evaluated layer, only the **latest** detector event counts, mapped as Info 0, Low 15, Medium 40, High 75 and Critical 100; older events remain in the audit trail. The aggregate risk is the weighted mean over **evaluated** layers only, and coverage is the sum of their weights. Unevaluated layers are reported explicitly rather than treated as safe. Trust is defined as 100 − risk. This is an illustrative scoring policy, not a validated probability of compromise.
+
+## Testing
+
+```bash
+cd backend
+pytest -q
+```
+
+The suite covers the core security logic, API endpoints, device registration, CORS and configuration, and both detection models, using real predictions on fixture inputs in `backend/tests/fixtures/`.
+
+To regenerate the synthetic Isolation Forest evaluation:
+
+```bash
+cd backend
+python scripts/train_model.py
+```
+
+This writes a reproducible summary to `data/generated/synthetic_evaluation.json`. The model is trained on generated normal samples and evaluated on held-out normal samples plus separately generated abnormal samples, so the result describes only the project's synthetic distribution.
+
+To build the frontend for production:
+
+```bash
+cd frontend
+npm run build
+```
 
 ## Security notes and limitations
 
-- Passwords use PBKDF2-HMAC-SHA256 with per-password random salt. JWTs are signed HS256 bearer tokens with expiration. Configure a strong secret; use TLS and a hardened identity/session design before deployment.
-- Demo device private keys are generated locally and stored in `backend/device_keys/` with restrictive file permissions. The simulated signing endpoint is intentionally educational; it is not a real device trust boundary.
-- The database audit trail is append-oriented but is not tamper-proof.
-- The prototype's configuration settings page is primarily a read-only view; a subset of backend settings can be updated by administrator APIs. Validate and review any changes.
-- This implementation does not include real packet capture, external network scanning, real healthcare telemetry, secure boot, or physical hardware attestation.
-- Browser CSV/file upload and a firmware upload UI are not implemented in this first runnable version; digest mismatch and rollback are covered through reproducible backend scenarios.
+- Passwords are hashed with PBKDF2-HMAC-SHA256 and a per-password random salt. Sessions use expiring HS256 JWT bearer tokens; configure a strong secret and use TLS before any deployment.
+- Demonstration device private keys are generated locally in `backend/device_keys/` with restrictive file permissions. The simulated signing endpoint is educational and is not a real device trust boundary.
+- The audit trail is append-oriented but not tamper-proof.
+- Most configuration is read-only in the UI; a subset can be changed through administrator APIs.
+- The prototype does not perform live packet capture, network scanning, secure boot or hardware attestation, and does not use real patient data.
+- Firmware upload is not exposed in the UI; digest mismatch and rollback are demonstrated through backend scenarios.
+- Model predictions are research outputs, not proof of an attack.
 
 ## Troubleshooting
 
-- **Login fails:** create the admin with `python scripts/create_admin.py`; confirm the backend is running and the browser API URL is correct.
-- **API offline indicator:** open `http://localhost:8000/health` and check CORS origins.
-- **No devices:** use the authenticated `POST /api/v1/seed` endpoint or register one as admin.
-- **Private-key file error:** do not delete `backend/device_keys/` during an authentication demonstration; re-register/reseed devices if the local demo key is missing.
-- **Database reset:** stop the backend, back up if needed, remove `backend/medsecure.db` and `backend/device_keys/`, restart the backend, create an administrator, and seed again. This deletes local demo state.
+| Symptom | Resolution |
+|---|---|
+| Login fails | Create an administrator with `python scripts/create_admin.py`, confirm the backend is running and check the frontend API URL. |
+| "API offline" indicator | Open http://localhost:8000/health and check the allowed CORS origins (`FRONTEND_ORIGINS`). |
+| No devices listed | Call the authenticated `POST /api/v1/seed` endpoint or register a device as administrator. |
+| Private-key file error | Keep `backend/device_keys/` intact during authentication demonstrations; re-register or reseed devices if a key is missing. |
+| Image detection returns 503 | Install the backend requirements, which include PyTorch and Pillow. |
+| Reset local state | Stop the backend, back up if needed, remove `backend/medsecure.db` and `backend/device_keys/`, restart, create an administrator and seed again. This deletes all local demonstration data. |
 
-## Suggested lecturer demonstration (5–7 minutes)
+## Documentation
 
-1. Explain the five security layers and synthetic-only boundary.
-2. Show the device inventory and current risk distribution.
-3. Verify a valid RSA-PSS challenge; then demonstrate invalid signature rejection.
-4. Run abnormal behavior and suspicious communication scenarios.
-5. Run the combined scenario and inspect its incident and evidence.
-6. Open research metrics and explain that the benchmark is synthetic, not a real-world performance claim.
+| Document | Contents |
+|---|---|
+| [Architecture](docs/architecture.md) | System components and data flow |
+| [Threat model](docs/threat-model.md) | Assets, threats and mitigations |
+| [API documentation](docs/api-documentation.md) | Endpoint reference |
+| [Research evaluation](docs/research-evaluation.md) | Evaluation method and metrics |
+| [User guide](docs/user-guide.md) | Step-by-step usage |
+| [ML pipeline](ml_image_detection/README.md) | CNN and tabular-model training pipeline |
 
-## Status
+---
 
-This repository contains a functional academic prototype foundation with authenticated APIs, database persistence, RSA-PSS verification, synthetic Isolation Forest inference/evaluation, scenario generation, incident workflow, risk scoring, topology data, and a responsive UI. It is not a fully production-hardened deployment; consult the limitations above and `docs/` before presenting the implementation scope.
+*MedSecure Sentinel is an academic research prototype. It is not production-hardened and must not be used with real patient data or clinical devices.*
