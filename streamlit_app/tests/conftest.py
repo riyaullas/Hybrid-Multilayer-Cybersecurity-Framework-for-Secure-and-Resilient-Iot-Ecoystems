@@ -36,6 +36,7 @@ def _free_port() -> int:
 @pytest.fixture(scope='session')
 def backend(tmp_path_factory):
     admin = {'username': 'demo_admin', 'password': secrets.token_urlsafe(18)}
+    proxy_key = secrets.token_urlsafe(48)  # shared by the backend and this Streamlit process, as in the deployment
     python = _backend_python()
     if python is None:
         pytest.skip('Backend virtual environment not found; set MEDSECURE_BACKEND_PYTHON.')
@@ -44,7 +45,7 @@ def backend(tmp_path_factory):
     env = {**os.environ,
            'DEPLOYMENT_MODE': 'production', 'JWT_SECRET': secrets.token_urlsafe(48),
            'DATABASE_URL': f"sqlite:///{(data / 'medsecure.db').as_posix()}", 'DEVICE_KEY_DIR': str(data / 'keys'),
-           'BOOTSTRAP_ADMIN_USERNAME': admin['username'], 'BOOTSTRAP_ADMIN_PASSWORD': admin['password']}
+           'BOOTSTRAP_ADMIN_USERNAME': admin['username'], 'BOOTSTRAP_ADMIN_PASSWORD': admin['password'], 'FRONTEND_PROXY_KEY': proxy_key}
     env.pop('SIGNUP_MODE', None)  # production default must be closed sign-up
     log = open(data / 'backend.log', 'w')
     proc = subprocess.Popen([str(python), '-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', str(port)],
@@ -62,7 +63,8 @@ def backend(tmp_path_factory):
         else:
             raise RuntimeError('Backend did not start')
         os.environ['BACKEND_URL'] = url
-        yield {'url': url, 'admin': admin, 'data': data}
+        os.environ['FRONTEND_PROXY_KEY'] = proxy_key
+        yield {'url': url, 'admin': admin, 'data': data, 'proxy_key': proxy_key}
     finally:
         proc.terminate()
         proc.wait(timeout=30)

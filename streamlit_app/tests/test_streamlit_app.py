@@ -289,3 +289,40 @@ def test_login_rate_limit_through_the_streamlit_sign_in(tokens, backend):
     assert not any(a['action'] == 'auth.lockout' and a['resource'] == 'lockout_user' for a in audit)  # account not locked
     # Other accounts are unaffected.
     assert requests.post(backend['url'] + '/api/v1/auth/login', json=tokens['analyst_credentials'], timeout=30).status_code == 200
+
+
+# --- End-user address forwarding for the backend's per-connection login limits ----------------------------
+
+def _login_as(user_ip, creds, with_key=True):
+    """Sign in through the app's own api.login, as if the browser connected from user_ip."""
+    script = (f'import sys, os\nsys.path.insert(0, {str(APP_DIR)!r})\nimport api, streamlit as st\n'
+              + ('' if with_key else "os.environ.pop('FRONTEND_PROXY_KEY', None)\n")
+              + f'api._end_user_ip = lambda: {user_ip!r}\n'
+              + "st.session_state['headers'] = api.client_identity_headers()\n"
+              + 'try:\n'
+              + f"    st.session_state['user_out'] = api.login({creds['username']!r}, {creds['password']!r})\n"
+              + 'except api.ApiError as exc:\n'
+              + "    st.session_state['error'] = (exc.status, exc.detail)\n")
+    at = AppTest.from_string(script, default_timeout=TIMEOUT)
+    return ok(at.run())
+
+
+def test_end_user_can_sign_in_while_an_attackers_connection_is_blocked(tokens, backend):
+    """The previous test blocked 127.0.0.1 for lockout_user. A real user on another address, forwarded by the
+    Streamlit server with the shared key, is not affected: one attacker cannot lock the user out."""
+    creds = {'username': 'lockout_user', 'password': 'Lockout-test-pass-2026'}
+    blocked = requests.post(backend['url'] + '/api/v1/auth/login', json=creds, timeout=30)
+    assert blocked.status_code == 429  # still blocked from the attacking connection
+    at = _login_as('203.0.113.77', creds)
+    assert at.session_state['headers'] == {'X-MedSecure-Frontend-Key': backend['proxy_key'], 'X-MedSecure-Client-IP': '203.0.113.77'}
+    assert at.session_state['user_out'] == {'username': 'lockout_user', 'role': 'analyst'}
+    h = {'Authorization': f"Bearer {tokens['admin']['access_token']}"}
+    audit = requests.get(backend['url'] + '/api/v1/audit', headers=h, timeout=30).json()['items']
+    latest = next(a for a in audit if a['action'] == 'auth.login' and a['resource'] == 'lockout_user' and a['outcome'] == 'success')
+    assert latest['metadata']['source'] == 'client:203.0.113.77'
+
+
+def test_no_forwarding_without_the_shared_key(backend, tokens):
+    at = _login_as('203.0.113.78', tokens['analyst_credentials'], with_key=False)
+    assert at.session_state['headers'] == {}
+    assert at.session_state['user_out']['username'] == 'demo_analyst'

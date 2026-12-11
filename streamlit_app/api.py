@@ -6,6 +6,7 @@ environment variable); the user's access token is kept only in the Streamlit ses
 """
 from __future__ import annotations
 
+import ipaddress
 import os
 from typing import Any
 
@@ -22,14 +23,39 @@ class ApiError(Exception):
         self.status, self.detail = status, detail
 
 
-def backend_url() -> str:
-    url = os.getenv('BACKEND_URL', '')
-    if not url:
+def _setting(name: str) -> str:
+    """Environment variable first, then Streamlit secrets (Community Cloud)."""
+    value = os.getenv(name, '')
+    if not value:
         try:
-            url = st.secrets.get('BACKEND_URL', '')
+            value = st.secrets.get(name, '')
         except Exception:  # no secrets.toml present
-            url = ''
-    return (url or 'http://127.0.0.1:8000').rstrip('/')
+            value = ''
+    return value
+
+
+def backend_url() -> str:
+    return (_setting('BACKEND_URL') or 'http://127.0.0.1:8000').rstrip('/')
+
+
+def _end_user_ip() -> str | None:
+    try:
+        ip = st.context.ip_address  # None for localhost connections
+        return str(ipaddress.ip_address(ip)) if isinstance(ip, str) else None
+    except Exception:  # not running in a browser session, or not a valid address
+        return None
+
+
+def client_identity_headers() -> dict:
+    """Tell the backend which end user is signing in, so its per-connection login limits apply per user.
+
+    Every request reaches the backend from this Streamlit server, so without this all users would share one
+    rate-limit bucket. The backend accepts the forwarded address only with the shared FRONTEND_PROXY_KEY.
+    Streamlit's address is a best-effort value (it can be influenced by proxies), so the backend also keeps its
+    account-level lockout. Nothing is sent when no key is configured or the address is unknown.
+    """
+    key, ip = _setting('FRONTEND_PROXY_KEY'), _end_user_ip()
+    return {'X-MedSecure-Frontend-Key': key, 'X-MedSecure-Client-IP': ip} if key and ip else {}
 
 
 def _session() -> requests.Session:
@@ -82,7 +108,7 @@ def patch(path: str, **kwargs):
 
 
 def login(username: str, password: str) -> dict:
-    body = post('/auth/login', auth=False, json={'username': username, 'password': password})
+    body = post('/auth/login', auth=False, json={'username': username, 'password': password}, headers=client_identity_headers())
     st.session_state['token'] = body['access_token']
     st.session_state['user'] = body['user']
     return body['user']
