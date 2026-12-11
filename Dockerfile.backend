@@ -1,0 +1,36 @@
+# MedSecure Sentinel FastAPI backend for hosted deployment (Railway or Render).
+# Build from the repository root:  docker build -f Dockerfile.backend -t medsecure-backend .
+#
+# Mirrors the repository layout (backend/app, datasets/, ml_model/, data/generated/) because the
+# backend resolves the dataset and trained models relative to the project root.
+# The database and private device keys live on a persistent volume mounted at /data; they are never baked into the image.
+FROM python:3.14-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    DEPLOYMENT_MODE=production \
+    DATABASE_URL=sqlite:////data/medsecure.db \
+    DEVICE_KEY_DIR=/data/device_keys
+
+WORKDIR /srv/backend
+
+# CPU-only PyTorch keeps the image ~1 GB smaller than the default CUDA build.
+# numpy/pandas/scipy/joblib are pinned to the versions the 60 backend tests were run with.
+COPY backend/requirements.txt /srv/backend/requirements.txt
+RUN pip install --extra-index-url https://download.pytorch.org/whl/cpu \
+        -r requirements.txt "numpy==2.5.4" "pandas==3.0.6" "scipy==1.18.1" "joblib==1.6.0"
+
+# Application code and the project artefacts it reads at run time (read-only in the image).
+COPY backend/app /srv/backend/app
+COPY backend/scripts /srv/backend/scripts
+COPY datasets/my_data.csv /srv/datasets/my_data.csv
+COPY ml_model/medsecure_model.joblib /srv/ml_model/medsecure_model.joblib
+COPY data/generated/isolation_forest.joblib /srv/data/generated/isolation_forest.joblib
+
+RUN mkdir -p /data/device_keys
+
+EXPOSE 8000
+# A single worker: SQLite and the in-process dataset caches are not shared between processes.
+# Railway and Render provide PORT; 8000 is used when it is absent.
+CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips='*'"]

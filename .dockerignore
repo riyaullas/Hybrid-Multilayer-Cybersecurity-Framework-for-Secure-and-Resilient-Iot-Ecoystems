@@ -1,0 +1,24 @@
+# Build context for Dockerfile.backend. Keep secrets, local state and large unused files out of the image.
+**/.venv
+**/node_modules
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+.git
+.env
+.env.*
+**/*.db
+**/*.sqlite
+**/*.sqlite3
+**/*.pem
+**/*.key
+backend/device_keys
+backend/tests
+frontend
+streamlit_app
+ml_image_detection
+interim_presentation_26PB11
+network_traffic_results
+docs
+README_*_backup.md
+*.zip

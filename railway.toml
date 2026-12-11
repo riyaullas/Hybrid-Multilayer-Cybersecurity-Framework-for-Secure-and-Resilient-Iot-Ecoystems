@@ -1,0 +1,13 @@
+# Railway service definition for the MedSecure Sentinel backend.
+# Secrets (JWT_SECRET, BOOTSTRAP_ADMIN_*) are set in the Railway dashboard, never in this file.
+# Attach a volume to this service with mount path /data (database + private device keys).
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile.backend"
+
+[deploy]
+healthcheckPath = "/health"
+healthcheckTimeout = 300
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 5
+numReplicas = 1
