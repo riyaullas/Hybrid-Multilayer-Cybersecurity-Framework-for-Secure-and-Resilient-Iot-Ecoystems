@@ -1,0 +1,4 @@
+# Streamlit frontend only: no models, datasets or backend packages are needed here.
+streamlit==1.68.0
+requests==2.34.2
+pandas==3.1.2

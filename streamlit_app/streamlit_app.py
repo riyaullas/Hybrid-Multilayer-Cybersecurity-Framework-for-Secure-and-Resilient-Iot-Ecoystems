@@ -1,0 +1,83 @@
+"""MedSecure Sentinel — Streamlit frontend (Core Demo).
+
+A separate presentation layer over the existing FastAPI backend. All security logic, ML models,
+device registration and authentication stay in the backend; this app only calls its REST API.
+Run locally:  streamlit run streamlit_app/streamlit_app.py   (with BACKEND_URL pointing at the API)
+"""
+import streamlit as st
+
+import api
+import ui
+from views import accounts, authentication, communication, devices, image_detection, incidents, network_ai, overview
+
+st.set_page_config(page_title='MedSecure Sentinel', page_icon='🛡️', layout='wide', initial_sidebar_state='expanded')
+
+
+def login_page() -> None:
+    ui.page_header('MedSecure Sentinel', 'Healthcare IoT security monitoring — research prototype')
+    left, right = st.columns([1, 1.2], gap='large')
+    with left:
+        with st.form('login'):
+            st.subheader('Sign in')
+            username = st.text_input('Username', autocomplete='username')
+            password = st.text_input('Password', type='password', autocomplete='current-password')
+            submitted = st.form_submit_button('Sign in', type='primary', width='stretch')
+        if submitted:
+            try:
+                api.login(username.strip(), password)
+                st.rerun()
+            except api.ApiError as exc:
+                st.error(exc.detail if exc.status else f'Cannot reach the backend. {exc.detail}')
+        st.caption('Accounts are created by a MedSecure Sentinel administrator. Public sign-up is disabled on the hosted demo.')
+    with right:
+        st.markdown('#### About this demonstration')
+        st.markdown(
+            '- **Device identity** — devices are registered from MAC addresses in the DMP IoMT dataset (`my_data.csv`).\n'
+            '- **Device authentication** — RSA-PSS challenge–response with replay protection.\n'
+            '- **Communication security** — rule-based indicators from each device\'s dataset flows.\n'
+            '- **Network traffic AI** — Random Forest on held-out dataset flows; CICIoMT2024 manual model.\n'
+            '- **Image detection** — CNN on 8×8 traffic-representation images.\n'
+            '- **Incidents & audit** — every action is recorded with its data source.'
+        )
+        ui.note('Research prototype. Results come from historical datasets, in-app operations or clearly labelled '
+                'simulations. Model outputs are predictions, not confirmed real-world attacks.')
+        h = api.health()
+        st.caption(f"Backend: {'online' if h else 'unreachable'} · {api.backend_url()}")
+
+
+def sidebar() -> None:
+    user = st.session_state.get('user') or {}
+    with st.sidebar:
+        st.markdown('### 🛡️ MedSecure Sentinel')
+        st.caption('Healthcare IoT security · research prototype')
+        st.markdown(f"Signed in as **{user.get('username', '?')}**  \nRole: {user.get('role', '?')}")
+        if st.button('Sign out', width='stretch'):
+            api.logout()
+            st.rerun()
+        st.divider()
+        h = api.health()
+        st.caption(('🟢 Backend online' if h else '🔴 Backend unreachable') + f' · `{api.backend_url()}`')
+        st.caption('Data shown comes only from the MedSecure Sentinel API.')
+
+
+if not st.session_state.get('token'):
+    st.navigation([st.Page(login_page, title='Sign in', icon='🔐')], position='hidden').run()
+else:
+    sidebar()
+    admin_pages = [st.Page(accounts.render, title='User Accounts', icon='👥', url_path='accounts')] if ui.is_admin() else []
+    pages = {
+        'Monitoring': [
+            st.Page(overview.render, title='Overview', icon='📊', url_path='overview', default=True),
+            st.Page(devices.render, title='Device Inventory', icon='🩺', url_path='devices'),
+        ],
+        'Security modules': [
+            st.Page(authentication.render, title='Device Authentication', icon='🔑', url_path='authentication'),
+            st.Page(communication.render, title='Communication Security', icon='📡', url_path='communication'),
+            st.Page(network_ai.render, title='Network Traffic AI', icon='🧠', url_path='network-ai'),
+            st.Page(image_detection.render, title='Image Detection', icon='🖼️', url_path='image-detection'),
+        ],
+        'Response': [
+            st.Page(incidents.render, title='Incidents & Audit', icon='🚨', url_path='incidents'),
+        ] + admin_pages,
+    }
+    st.navigation(pages).run()

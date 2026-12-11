@@ -35,3 +35,7 @@ ml_image_detection/.venv/
 ml_image_detection/data/
 ml_image_detection/dataset_source/
 ml_image_detection/output/
+
+# Streamlit frontend: local secrets and virtual environment
+**/.streamlit/secrets.toml
+streamlit_app/.venv/
