@@ -6,6 +6,8 @@ from sqlalchemy.pool import StaticPool
 from fastapi.testclient import TestClient
 from app.database import Base, get_db
 from app.main import app
+from app import main
+import pytest
 
 engine_test=create_engine('sqlite://',connect_args={'check_same_thread':False},poolclass=StaticPool)
 TestingSession=sessionmaker(bind=engine_test,autoflush=False,autocommit=False,expire_on_commit=False)
@@ -16,6 +18,15 @@ def override_db():
     finally: db.close()
 app.dependency_overrides[get_db]=override_db
 client=TestClient(app)
+
+
+@pytest.fixture(scope='module', autouse=True)
+def isolated_device_keys(tmp_path_factory):
+    # /api/v1/seed writes a private key per sample device; keep them out of the real backend/device_keys folder.
+    # Module scope: the tests in this file share one database, so they also share the seeded devices' keys.
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(main, 'KEY_DIR', str(tmp_path_factory.mktemp('device_keys')))
+        yield
 
 def test_end_to_end_seed_scenario_dashboard_and_incident():
     username='integration_admin'
