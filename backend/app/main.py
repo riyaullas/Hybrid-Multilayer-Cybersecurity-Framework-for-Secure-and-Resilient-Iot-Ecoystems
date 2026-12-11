@@ -23,7 +23,21 @@ app=FastAPI(title='MedSecure Sentinel API', version='1.0.0', description='Synthe
 DEFAULT_FRONTEND_ORIGINS=','.join(f'http://{host}:{port}' for host in ('localhost','127.0.0.1') for port in (5173,5174,5175))
 origins=[o.strip() for o in os.getenv('FRONTEND_ORIGINS',DEFAULT_FRONTEND_ORIGINS).split(',') if o.strip()]
 app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=True, allow_methods=['*'], allow_headers=['*'])
-KEY_DIR=os.path.join(os.path.dirname(__file__),'..','device_keys'); os.makedirs(KEY_DIR,exist_ok=True)
+# DEVICE_KEY_DIR lets a deployment keep private device keys on a persistent volume outside the code directory.
+KEY_DIR=os.getenv('DEVICE_KEY_DIR') or os.path.join(os.path.dirname(__file__),'..','device_keys'); os.makedirs(KEY_DIR,exist_ok=True)
+
+# Deployment configuration. DEPLOYMENT_MODE=production (set in Dockerfile.backend) refuses to start with the
+# development JWT secret and closes public sign-up unless SIGNUP_MODE says otherwise.
+PRODUCTION=os.getenv('DEPLOYMENT_MODE','development').strip().lower()=='production'
+if PRODUCTION:
+    from . import security as _security
+    if _security.JWT_SECRET=='development-only-secret-change-me' or len(_security.JWT_SECRET)<32:
+        raise RuntimeError('DEPLOYMENT_MODE=production requires JWT_SECRET to be set to a random value of at least 32 characters.')
+def signup_mode():
+    """'open': anyone may create an analyst account and the very first account may be an administrator (local development).
+    'admin': only a signed-in administrator can create accounts. Unknown values fail closed to 'admin'."""
+    mode=os.getenv('SIGNUP_MODE','admin' if PRODUCTION else 'open').strip().lower()
+    return mode if mode in ('open','admin') else 'admin'
 def key_path(device_id):
     # Dataset IDs are MAC addresses; ':' is not valid in Windows file names. Existing IDs (e.g. SIM-006) map unchanged.
     return os.path.join(KEY_DIR,device_id.replace(':','-')+'.pem')
@@ -308,11 +322,26 @@ def ready(db: Session = Depends(get_db)):
     }
 
 @app.post('/api/v1/auth/register')
-def register(body:RegisterIn, db:Session=Depends(get_db)):
+def register(body:RegisterIn, db:Session=Depends(get_db), authorization:str|None=Header(default=None)):
     if body.role not in ['analyst','administrator']: raise HTTPException(422,'Role must be analyst or administrator')
+    actor=body.username
+    if signup_mode()=='admin':
+        # Closed sign-up: the caller must be a signed-in administrator, who may create analyst or administrator accounts.
+        if not authorization: raise HTTPException(403,'Public sign-up is disabled. Ask an administrator to create your account.')
+        admin=admin_user(current_user(authorization,db)); actor=admin.username
     if db.query(User).filter_by(username=body.username).first(): raise HTTPException(409,'Username already exists')
-    if db.query(User).count() and body.role=='administrator': raise HTTPException(403,'Administrator role can only be assigned by an existing administrator')
-    u=User(username=body.username,password_hash=hash_password(body.password),role=body.role); db.add(u); audit(db,body.username,'user.register',body.username); db.commit(); return {'username':u.username,'role':u.role}
+    if signup_mode()=='open' and db.query(User).count() and body.role=='administrator': raise HTTPException(403,'Administrator role can only be assigned by an existing administrator')
+    u=User(username=body.username,password_hash=hash_password(body.password),role=body.role); db.add(u); audit(db,actor,'user.register',body.username,metadata={'role':body.role,'signup_mode':signup_mode()}); db.commit(); return {'username':u.username,'role':u.role}
+def bootstrap_admin(db):
+    """Create the first administrator from deployment secrets (BOOTSTRAP_ADMIN_USERNAME / BOOTSTRAP_ADMIN_PASSWORD).
+    Does nothing when either variable is unset or when any administrator already exists, so the secret can be removed after first start."""
+    username=os.getenv('BOOTSTRAP_ADMIN_USERNAME','').strip(); password=os.getenv('BOOTSTRAP_ADMIN_PASSWORD','')
+    if not username or not password: return None
+    if db.query(User).filter_by(role='administrator').first(): return None
+    if len(password)<12: raise RuntimeError('BOOTSTRAP_ADMIN_PASSWORD must be at least 12 characters.')
+    if db.query(User).filter_by(username=username).first(): raise RuntimeError(f'Cannot bootstrap administrator: user {username!r} already exists with another role.')
+    db.add(User(username=username,password_hash=hash_password(password),role='administrator')); audit(db,'system','user.bootstrap_admin',username); db.commit()
+    return username
 @app.post('/api/v1/auth/login')
 def login(body:LoginIn, db:Session=Depends(get_db)):
     u=db.query(User).filter_by(username=body.username).first()
@@ -670,3 +699,11 @@ def network_traffic_analysis(body: NetworkTrafficIn, db: Session = Depends(get_d
     audit(db, user.username, 'network.analyze', 'network-flow', metadata={'classification': result['classification']})
     db.commit()
     return result
+
+
+@app.on_event('startup')
+def _bootstrap_admin_on_startup():
+    from .database import SessionLocal
+    with SessionLocal() as db:
+        created=bootstrap_admin(db)
+    if created: print(f'Bootstrap administrator created: {created}')
