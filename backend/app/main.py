@@ -833,15 +833,22 @@ def prepare_public_demo(db):
 def _bootstrap_admin_on_startup():
     from .database import SessionLocal
     with SessionLocal() as db:
-        reset=reset_admin_password(db)
-        created=None if reset else bootstrap_admin(db)
+        # A refused administrator secret (mistyped username, short password, ...) changes no account, and must not take
+        # the rest of the application down with it: report it in the log and keep starting.
+        reset=created=refused=None
+        try:
+            reset=reset_admin_password(db)
+            if not reset: created=bootstrap_admin(db)
+        except RuntimeError as e:
+            db.rollback(); refused=e
+            print(f'Administrator secrets not applied, no account was changed: {e}')
         admins=[a.username for a in db.query(User).filter_by(role='administrator').order_by(User.id).all()]
         if public_demo():
             prepared=prepare_public_demo(db)
             if prepared is not None: print(f'Public read-only demonstration ready; dataset devices registered at start-up: {", ".join(prepared) or "none (already registered)"}')
     if reset: print(f'Administrator password reset from deployment secrets: {reset}. Remove ADMIN_PASSWORD_RESET now.')
     elif created: print(f'Bootstrap administrator created: {created}')
-    elif os.getenv('BOOTSTRAP_ADMIN_USERNAME') and os.getenv('BOOTSTRAP_ADMIN_PASSWORD'):
+    elif not refused and os.getenv('BOOTSTRAP_ADMIN_USERNAME') and os.getenv('BOOTSTRAP_ADMIN_PASSWORD'):
         # Changing the bootstrap secrets never changes an existing administrator; say so instead of failing silently.
         print(f'BOOTSTRAP_ADMIN_* ignored: an administrator already exists ({", ".join(admins)}). '
               'To set that administrator\'s password from the secrets, also set ADMIN_PASSWORD_RESET=true and restart.')

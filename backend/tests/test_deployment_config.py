@@ -197,3 +197,25 @@ def test_reset_with_no_administrator_falls_back_to_bootstrap(env, monkeypatch):
     with Session() as db:
         assert main.reset_admin_password(db) is None
         assert main.bootstrap_admin(db) == 'chief'
+
+
+@pytest.mark.parametrize('secrets_env', [
+    {'ADMIN_PASSWORD_RESET': 'true', 'BOOTSTRAP_ADMIN_USERNAME': 'renamed', 'BOOTSTRAP_ADMIN_PASSWORD': 'Another-long-password-1'},
+    {'ADMIN_PASSWORD_RESET': 'true', 'BOOTSTRAP_ADMIN_USERNAME': 'chief', 'BOOTSTRAP_ADMIN_PASSWORD': 'short'},
+    {'BOOTSTRAP_ADMIN_USERNAME': 'analyst1', 'BOOTSTRAP_ADMIN_PASSWORD': 'Another-long-password-1'},
+])
+def test_refused_administrator_secrets_do_not_stop_start_up(env, monkeypatch, capsys, secrets_env):
+    """The checks still refuse to change any account, but start-up continues so the application stays available."""
+    _, Session = env
+    with Session() as db:
+        db.add(User(username='chief', password_hash=main.hash_password(PASSWORD), role='administrator'))
+        db.add(User(username='analyst1', password_hash=main.hash_password(PASSWORD), role='analyst')); db.commit()
+        if secrets_env.get('BOOTSTRAP_ADMIN_USERNAME') == 'analyst1':  # no administrator yet: bootstrap would need 'analyst1'
+            db.query(User).filter_by(username='chief').delete(); db.commit()
+        before = {(u.username, u.role, u.password_hash) for u in db.query(User).all()}
+    for k, v in secrets_env.items(): monkeypatch.setenv(k, v)
+    monkeypatch.setattr('app.database.SessionLocal', Session)
+    main._bootstrap_admin_on_startup()  # must not raise
+    assert 'Administrator secrets not applied, no account was changed' in capsys.readouterr().out
+    with Session() as db:
+        assert {(u.username, u.role, u.password_hash) for u in db.query(User).all()} == before

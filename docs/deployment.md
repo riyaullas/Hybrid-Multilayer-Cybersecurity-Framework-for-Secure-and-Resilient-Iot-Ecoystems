@@ -57,8 +57,9 @@ To set that administrator's password from the secrets, without touching any othe
    account's failed-login count and lock, and is recorded in the audit trail as `user.admin_password_reset`.
 3. Sign in, then **remove `ADMIN_PASSWORD_RESET`** from the secrets.
 
-The reset never creates a second administrator or promotes another user; a wrong username stops start-up with an error listing the
-existing administrators. If the sign-in page says *Too many failed sign-in attempts from this connection*, wait 15 minutes or
+The reset never creates a second administrator or promotes another user. If the secrets are refused (a username that is not an
+existing administrator, or a password under 12 characters), no account is changed and the app still starts; the log says
+`Administrator secrets not applied, no account was changed: …` and lists the existing administrators. If the sign-in page says *Too many failed sign-in attempts from this connection*, wait 15 minutes or
 reboot (that block is kept in memory only). The same switch works on Railway or Render as a service variable.
 
 The rest of this guide describes the two-service setup with a persistent backend (Railway or Render), which keeps data across restarts.
