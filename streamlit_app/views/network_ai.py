@@ -30,17 +30,23 @@ def device_ai() -> None:
     ui.table([{'role': r['role_label'], 'records': r['records'], 'held_out_test_records': r['held_out_test_records'],
                'dataset_benign': r['benign_records'], 'dataset_attack': r['attack_records']} for r in prof['roles'].values()])
 
-    if st.button('Predict all held-out flows', type='primary'):
-        with st.spinner('Scoring held-out flows…'):
-            st.session_state['nai_batch'] = ui.call(api.post, f'/devices/{did}/traffic-prediction', json={})
-    batch = st.session_state.get('nai_batch')
+    if ui.read_only():  # the latest recorded run over all held-out flows
+        e = ui.latest_event(did, 'Network traffic AI', require='roles')
+        batch = {**e['evidence'], 'device_id': did, 'event_id': e['id']} if e else None
+        if not batch:
+            st.info('No held-out prediction run has been recorded for this device yet.')
+    else:
+        if st.button('Predict all held-out flows', type='primary'):
+            with st.spinner('Scoring held-out flows…'):
+                st.session_state['nai_batch'] = ui.call(api.post, f'/devices/{did}/traffic-prediction', json={})
+        batch = st.session_state.get('nai_batch')
     if batch and batch['device_id'] == did:
         st.markdown(ui.source_badge('dataset') + f" Event #{batch['event_id']} · {batch['model']}", unsafe_allow_html=True)
         ui.table([{'role': r['role_label'], 'held_out_records': r['held_out_records'], 'predicted_attack': r['predicted_attack'],
                    'predicted_benign': r['predicted_benign'], 'dataset_attack': r['dataset_attack'], 'dataset_benign': r['dataset_benign'],
                    'agreement_with_labels': f"{r['agreement_with_labels']:.2%}",
                    'predicted_categories': ', '.join(f'{k}: {v}' for k, v in r['predicted_categories'].items())} for r in batch['roles'].values()])
-        st.caption(batch['note'])
+        st.caption(batch.get('note') or 'Random Forest predictions on held-out historical dataset records; not confirmed real-world attacks.')
 
     st.markdown('**Held-out test records**')
     roles = list(prof['roles'])
@@ -53,6 +59,9 @@ def device_ai() -> None:
     if recs and recs['records']:
         items = recs['records']['items']
         ui.table(items, ['record_index', 'split', 'SrcAddr', 'SrcMac', 'DstAddr', 'DstMac', 'Sport', 'Dport', 'TotPkts', 'TotBytes', 'Dur', 'Rate', 'attack_category'])
+        if ui.read_only():
+            st.caption('Predicting individual records is not available in the public read-only demonstration.')
+            return
         idx = st.selectbox('Record to predict', [i['record_index'] for i in items], key='nai_record')
         if st.button('Predict this record'):
             one = ui.call(api.post, f'/devices/{did}/traffic-prediction', json={'record_index': int(idx)})
@@ -68,6 +77,9 @@ def device_ai() -> None:
 def manual_ai() -> None:
     ui.note('<b>Not device-linked.</b> The CICIoMT2024 model uses 45 flow features that do not exist in my_data.csv, so it '
             'cannot be associated with a registered device. Enter feature values in the units used during training.')
+    if ui.read_only():
+        ui.public_notice('Classifying manually entered flows')
+        return
     with st.form('cic_form'):
         cols = st.columns(5)
         values = {f: cols[i % 5].number_input(f, value=0.0, format='%.6f', key=f'cic_{f}') for i, f in enumerate(CICIOMT_FEATURES)}

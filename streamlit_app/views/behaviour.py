@@ -19,6 +19,9 @@ def inference() -> None:
     ui.note('The DMP IoMT dataset has no CPU, memory or session fields, so this model works in a <b>synthetic telemetry</b> '
             'feature space. Values are entered by you; defaults are the centre of the model\'s synthetic normal baseline. '
             'Results are recorded as <b>simulation</b> evidence.')
+    if ui.read_only():
+        ui.public_notice('Running the model on entered telemetry')
+        return
     device = ui.pick_device('behaviour_device', help='The result is recorded against this device and updates its risk score.')
     with st.form('behaviour'):
         cols = st.columns(5)

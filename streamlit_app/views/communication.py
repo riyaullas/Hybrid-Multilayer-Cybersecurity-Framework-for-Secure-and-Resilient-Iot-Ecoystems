@@ -13,9 +13,17 @@ def dataset_analysis() -> None:
     device = ui.pick_device('comm_device', only_linked=True)
     if not device:
         return
-    if st.button('Analyse communication', type='primary'):
-        st.session_state['comm_result'] = ui.call(api.post, f"/devices/{device['device_id']}/communication-analysis")
-    res = st.session_state.get('comm_result')
+    if ui.read_only():  # show the latest recorded dataset analysis instead of running a new one
+        e = ui.latest_event(device['device_id'], 'Communication', require='roles')
+        if not e:
+            st.info('No communication analysis has been recorded for this device yet.')
+            return
+        res = {**e['evidence'], 'event_id': e['id'], 'device_id': device['device_id'],
+               'risk': {'risk_score': device['risk_score'], 'risk_category': device['risk_category']}}
+    else:
+        if st.button('Analyse communication', type='primary'):
+            st.session_state['comm_result'] = ui.call(api.post, f"/devices/{device['device_id']}/communication-analysis")
+        res = st.session_state.get('comm_result')
     if not res or res['device_id'] != device['device_id']:
         return
     sev = res['severity']
@@ -47,6 +55,9 @@ def simulation() -> None:
     st.subheader('Simulation: suspicious communication scenario')
     ui.note('<b>Simulation.</b> Injects a synthetic latency / jitter / packet-loss / reconnection pattern for the chosen device. '
             'Use it to demonstrate how the risk engine reacts; it is not observed traffic.')
+    if ui.read_only():
+        ui.public_notice('Running simulations')
+        return
     device = ui.pick_device('comm_sim_device')
     if device and st.button('Run simulated scenario'):
         res = ui.call(api.post, '/simulations/suspicious-communication', json={'device_id': device['device_id']})

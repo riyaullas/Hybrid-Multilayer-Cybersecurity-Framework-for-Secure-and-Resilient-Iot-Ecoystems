@@ -52,7 +52,7 @@ def _start() -> str:
         # Lets the backend's per-connection login limits see each end user instead of this server.
         'FRONTEND_PROXY_KEY': secrets.token_urlsafe(48),
     })
-    for name in ('BOOTSTRAP_ADMIN_USERNAME', 'BOOTSTRAP_ADMIN_PASSWORD', 'ADMIN_PASSWORD_RESET'):
+    for name in ('BOOTSTRAP_ADMIN_USERNAME', 'BOOTSTRAP_ADMIN_PASSWORD', 'ADMIN_PASSWORD_RESET', 'PUBLIC_DEMO'):
         if _setting(name):
             os.environ[name] = _setting(name)
 

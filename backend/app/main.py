@@ -73,12 +73,23 @@ def get_setting(db, key):
 def create_incident(db, title, category, severity, device_id, description, evidence):
     inc=Incident(title=title,category=category,severity=severity,device_id=device_id,description=description,evidence=evidence or {}); db.add(inc); db.flush(); return inc
 
-def current_user(authorization: str|None=Header(default=None), db:Session=Depends(get_db)):
+# Public read-only demonstration (PUBLIC_DEMO=true): visitors use the 'viewer' role, which may only read.
+VIEWER_ROLE='viewer'; PUBLIC_VIEWER_USERNAME='public_viewer'
+VIEWER_ALLOWED_WRITES={('POST','/api/v1/analysis/behavior/evaluate')}  # synthetic benchmark: computes only, stores nothing
+VIEWER_DENIED_READS=('/api/v1/research/dataset-predict/',)  # a GET that records an audit entry
+def public_demo(): return os.getenv('PUBLIC_DEMO','').strip().lower() in ('1','true','yes')
+def current_user(authorization: str|None=Header(default=None), db:Session=Depends(get_db), request:Request=None):
     if not authorization or not authorization.lower().startswith('bearer '): raise HTTPException(401,'Authentication required')
     claims=decode_token(authorization.split(' ',1)[1]);
     if not claims: raise HTTPException(401,'Invalid or expired access token')
     user=db.query(User).filter_by(username=claims.get('sub'),active=True).first()
     if not user: raise HTTPException(401,'User not available')
+    if user.role==VIEWER_ROLE:
+        # Enforced here, for every endpoint, so a frontend bug cannot let a public visitor change anything.
+        path=request.url.path if request else ''
+        if not public_demo(): raise HTTPException(401,'User not available')
+        if request is None or (request.method!='GET' and (request.method,path) not in VIEWER_ALLOWED_WRITES) or path.startswith(VIEWER_DENIED_READS):
+            raise HTTPException(403,'The public demonstration is read-only')
     return user
 def admin_user(user:User=Depends(current_user)):
     if user.role!='administrator': raise HTTPException(403,'Administrator role required')
@@ -426,6 +437,14 @@ def login(body:LoginIn, request:Request, db:Session=Depends(get_db),
     throttle.record_success(source,body.username)
     u.failed_logins=0; u.locked_until=None; token=create_token(u.username,u.role,int(os.getenv('JWT_MINUTES','60'))); audit(db,u.username,'auth.login',u.username,metadata={'source':source}); db.commit()
     return {'access_token':token,'token_type':'bearer','expires_in':int(os.getenv('JWT_MINUTES','60'))*60,'user':{'username':u.username,'role':u.role}}
+@app.post('/api/v1/auth/public-viewer')
+def public_viewer_token(db:Session=Depends(get_db)):
+    """Read-only access token for the public demonstration. Exists only when PUBLIC_DEMO is enabled."""
+    if not public_demo(): raise HTTPException(404,'Not Found')
+    u=db.query(User).filter_by(username=PUBLIC_VIEWER_USERNAME,role=VIEWER_ROLE,active=True).first()
+    if not u: raise HTTPException(503,'The public demonstration is not ready')
+    minutes=int(os.getenv('JWT_MINUTES','60'))
+    return {'access_token':create_token(u.username,u.role,minutes),'token_type':'bearer','expires_in':minutes*60,'user':{'username':u.username,'role':u.role}}
 @app.get('/api/v1/auth/me')
 def me(user:User=Depends(current_user)): return {'username':user.username,'role':user.role}
 
@@ -686,6 +705,10 @@ def topology(db:Session=Depends(get_db), user:User=Depends(current_user)):
     return {'synthetic':True,'nodes':nodes,'edges':edges}
 @app.get('/api/v1/audit')
 def audit_logs(db:Session=Depends(get_db), user:User=Depends(current_user)):
+    if user.role==VIEWER_ROLE:
+        # Public view: no actors, metadata (IP addresses), account or sign-in records.
+        rows=db.query(Audit).filter(~Audit.action.like('auth.%'),~Audit.action.like('user.%')).order_by(desc(Audit.id)).limit(500).all()
+        return {'redacted':True,'items':[{'id':a.id,'action':a.action,'resource':a.resource,'outcome':a.outcome,'created_at':a.created_at} for a in rows]}
     return {'items':[{'id':a.id,'actor':a.actor,'action':a.action,'resource':a.resource,'outcome':a.outcome,'metadata':a.metadata_json,'created_at':a.created_at} for a in db.query(Audit).order_by(desc(Audit.id)).limit(500).all()]}
 @app.get('/api/v1/settings')
 def settings(db:Session=Depends(get_db), user:User=Depends(current_user)):
@@ -778,6 +801,34 @@ def network_traffic_analysis(body: NetworkTrafficIn, db: Session = Depends(get_d
     return result
 
 
+DATASET_DEVICE_PROFILES={('Traffic source',):('Dataset sensor','Wearable sensor'),('Traffic destination',):('Dataset server','Medical data server')}
+def prepare_public_demo(db):
+    """PUBLIC_DEMO start-up: make the read-only demonstration show real dataset results after every (re)start.
+
+    Ensures the viewer account exists, registers the legitimate dataset devices that are not registered yet (the normal
+    registration code, so each gets its key pair), and runs only the dataset-derived analyses (communication indicators and
+    held-out traffic predictions, which also update the risk score) for devices that have none yet. Runs no simulations.
+    Recorded with actor 'system'. Idempotent: existing devices and results are left as they are."""
+    if not public_demo(): return None
+    if not db.query(User).filter_by(username=PUBLIC_VIEWER_USERNAME).first():
+        # Random password that is never stored or shown: the account cannot sign in, it only receives viewer tokens.
+        db.add(User(username=PUBLIC_VIEWER_USERNAME,password_hash=hash_password(secrets.token_urlsafe(48)),role=VIEWER_ROLE)); db.commit()
+    system=User(username='system',role='administrator')  # in-memory actor for the audit trail; not saved as an account
+    try: catalog=device_catalog.load_catalog()
+    except Exception as e: print(f'Public demo: dataset catalogue unavailable ({e}); no devices prepared.'); return None
+    registered={device_catalog.normalize_id(r[0]) for r in db.query(Device.device_id).all()}; prepared=[]
+    for did,entry in catalog['entities'].items():
+        if did in registered: continue
+        name,dtype=DATASET_DEVICE_PROFILES.get(tuple(entry['roles']),('Dataset device','Smart medical equipment'))
+        add_device(DeviceIn(device_id=did,name=f'{name} {did}',device_type=dtype,location='Simulated Ward B',firmware_version='1.0.0',
+                            ip_address=entry['ip_address'] or entry['ip_addresses'][0]),db,system); prepared.append(did)
+    for d in db.query(Device).all():
+        if not dataset_entry(d.device_id): continue
+        if not db.query(Event).filter(Event.device_id==d.device_id,Event.category=='Communication',Event.simulated.is_(False)).first():
+            device_communication(d.device_id,db,system)
+        if not db.query(Event).filter(Event.device_id==d.device_id,Event.category=='Network traffic AI',Event.simulated.is_(False)).first():
+            device_traffic_prediction(d.device_id,TrafficPredictionIn(),db,system)
+    return prepared
 @app.on_event('startup')
 def _bootstrap_admin_on_startup():
     from .database import SessionLocal
@@ -785,6 +836,9 @@ def _bootstrap_admin_on_startup():
         reset=reset_admin_password(db)
         created=None if reset else bootstrap_admin(db)
         admins=[a.username for a in db.query(User).filter_by(role='administrator').order_by(User.id).all()]
+        if public_demo():
+            prepared=prepare_public_demo(db)
+            if prepared is not None: print(f'Public read-only demonstration ready; dataset devices registered at start-up: {", ".join(prepared) or "none (already registered)"}')
     if reset: print(f'Administrator password reset from deployment secrets: {reset}. Remove ADMIN_PASSWORD_RESET now.')
     elif created: print(f'Bootstrap administrator created: {created}')
     elif os.getenv('BOOTSTRAP_ADMIN_USERNAME') and os.getenv('BOOTSTRAP_ADMIN_PASSWORD'):

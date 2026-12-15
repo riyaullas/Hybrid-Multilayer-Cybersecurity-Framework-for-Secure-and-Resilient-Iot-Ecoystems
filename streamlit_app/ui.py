@@ -79,6 +79,25 @@ def is_admin() -> bool:
     return (st.session_state.get('user') or {}).get('role') == 'administrator'
 
 
+def read_only() -> bool:
+    """Public read-only demonstration visitor."""
+    return (st.session_state.get('user') or {}).get('role') == 'viewer'
+
+
+def public_notice(what: str) -> None:
+    st.info(f'{what} is not available in the public read-only demonstration. Results shown are those recorded by the '
+            'application; an administrator can run new analyses after signing in.', icon='🔒')
+
+
+def latest_event(device_id: str, category: str, require: str | None = None) -> dict | None:
+    """Most recent non-simulated event of one category for a device (the read-only view of a recorded result)."""
+    data = call(api.get, '/events', params={'category': category}, quiet=True) or {}
+    for e in data.get('items', []):  # newest first
+        if e['device_id'] == device_id and not e['simulated'] and (require is None or require in (e.get('evidence') or {})):
+            return e
+    return None
+
+
 def device_label(d: dict) -> str:
     link = 'dataset-linked' if d.get('dataset_linked') else 'not dataset-linked'
     return f"{d['device_id']} · {d['name']} ({link})"

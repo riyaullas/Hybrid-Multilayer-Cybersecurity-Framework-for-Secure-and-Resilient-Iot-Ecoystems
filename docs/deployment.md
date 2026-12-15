@@ -13,6 +13,7 @@ starts the unchanged FastAPI backend inside the Streamlit app, in production mod
    BOOTSTRAP_ADMIN_PASSWORD = "<a strong password of 12+ characters>"
    ```
    Optionally add `JWT_SECRET` (otherwise a random one is generated each time the app starts). Do not set `BACKEND_URL`.
+   For a **public read-only demonstration** (no sign-in for visitors), also add `PUBLIC_DEMO = true` (see below).
 4. **Deploy**. The first build installs CPU-only PyTorch and takes several minutes. The first page load starts the backend and loads the
    models (up to a minute or two).
 5. Sign in as the administrator, register the two dataset devices (Device Inventory → Register device) and create accounts as needed.
@@ -24,6 +25,24 @@ starts the unchanged FastAPI backend inside the Streamlit app, in production mod
 - PyTorch and the models need roughly 1–1.5 GB of memory, within Community Cloud's limits but close to them. If the app is stopped for
   exceeding resources, use the two-service setup below.
 - `BOOTSTRAP_ADMIN_PASSWORD` must stay in the secrets so the administrator can be recreated. Streamlit secrets are private to the app owner.
+
+### Public read-only demonstration (`PUBLIC_DEMO = true`)
+
+Visitors open the Overview directly, without signing in, and can browse every section. Nothing they do can change data:
+- Each browser session gets a token for the backend's **viewer** role. The backend itself refuses every viewer request except reads
+  (and the synthetic Behavioural AI benchmark, which stores nothing), so the restriction does not depend on the Streamlit pages.
+- Actions that would change records are replaced by a 🔒 notice: device registration, the authentication challenge (it uses device
+  private keys), communication / traffic / behavioural / manual-flow / image analyses, simulations, incident updates, risk
+  recalculation and account management.
+- Results come from what the application has recorded. At every start-up the backend registers the two legitimate dataset devices
+  (`84:3a:4b:0f:5b:94`, `b8:ca:3a:cf:0b:87`) and runs only the **dataset-derived** analyses (communication indicators and held-out
+  traffic predictions, which also set the risk score), recorded with actor `system`. No simulation runs automatically. Existing
+  devices and results are left as they are.
+- The public audit view shows action, resource, outcome and time only: no account names, sign-in records or request details
+  (such as IP addresses).
+- **Administrator sign-in** in the sidebar opens the normal sign-in page; an administrator can run every action as before, and those
+  results are then visible to visitors (until the next restart on free hosting). Signing out returns to the public view.
+- Without `PUBLIC_DEMO`, the app requires sign-in as before; the viewer token endpoint does not exist and viewer tokens are refused.
 
 ### Administrator cannot sign in after changing the secrets
 
@@ -81,6 +100,7 @@ container image. The hosted backend starts with an empty database on its own per
 | `LOGIN_MAX_FAILURES` | No | `20` (default) | Account-wide backstop: consecutive failed sign-ins from any mix of connections before the account is locked. |
 | `LOGIN_LOCKOUT_MINUTES` | No | `15` (default) | How long the account lock lasts; it expires on its own. |
 | `ADMIN_PASSWORD_RESET` | No | `true` only while recovering access | Sets the existing administrator `BOOTSTRAP_ADMIN_USERNAME`'s password to `BOOTSTRAP_ADMIN_PASSWORD` and clears its lock at start-up. Remove after signing in. |
+| `PUBLIC_DEMO` | No | `true` for a public read-only demonstration | Visitors browse without signing in using the read-only viewer role; the dataset devices and dataset analyses are prepared at start-up. |
 | `SIGNUP_MODE` | No | `admin` (production default) | `admin`: only an administrator can create accounts. `open`: public analyst sign-up (local development only). Unknown values behave as `admin`. |
 | `DEPLOYMENT_MODE` | Preset | `production` (set in `Dockerfile.backend`) | Enables the production checks above. |
 | `DATABASE_URL` | Preset | `sqlite:////data/medsecure.db` | Database on the persistent volume. |

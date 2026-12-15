@@ -12,6 +12,9 @@ def render() -> None:
     ui.page_header('Image-based Traffic Detection', 'Convolutional neural network on 8×8 grayscale traffic-representation images (CICIoMT2024).')
     ui.note('<b>Not device-linked.</b> Images are generated from CICIoMT2024 flows, which have no device identifiers, so results '
             'are not associated with a registered device and do not change any risk score. PNG or JPEG, under 2 MB.')
+    if ui.read_only():
+        ui.public_notice('Uploading and classifying images')
+        return
     upload = st.file_uploader('Traffic image', type=['png', 'jpg', 'jpeg'])
     if not upload:
         return

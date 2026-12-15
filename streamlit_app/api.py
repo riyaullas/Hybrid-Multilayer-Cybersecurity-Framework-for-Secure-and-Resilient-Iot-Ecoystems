@@ -114,6 +114,18 @@ def login(username: str, password: str) -> dict:
     return body['user']
 
 
+def public_demo() -> bool:
+    """PUBLIC_DEMO: visitors browse a read-only demonstration without signing in."""
+    return _setting('PUBLIC_DEMO').strip().lower() in ('1', 'true', 'yes')
+
+
+def start_viewer_session() -> None:
+    """Give this browser session a read-only viewer token (the backend refuses every change made with it)."""
+    body = post('/auth/public-viewer', auth=False)
+    st.session_state['token'] = body['access_token']
+    st.session_state['user'] = body['user']
+
+
 def logout() -> None:
     for key in ('token', 'user'):
         st.session_state.pop(key, None)

@@ -22,6 +22,15 @@ def render() -> None:
     if not device:
         return
     did = device['device_id']
+    if ui.read_only():
+        ui.public_notice('Running the challenge–response (it uses the device\'s private key on the server)')
+        data = ui.call(api.get, '/events', params={'category': 'Authentication'}) or {}
+        rows = [{'time': ui.fmt_time(e['created_at']), 'severity': e['severity'], 'title': e['title'],
+                 'source': (e.get('evidence') or {}).get('source') or ('simulation' if e['simulated'] else 'application')}
+                for e in data.get('items', []) if e['device_id'] == did]
+        st.markdown('**Recorded authentication results for this device**')
+        ui.table(rows)
+        return
     _reset(did)
 
     c1, c2, c3 = st.columns(3)

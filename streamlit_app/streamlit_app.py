@@ -18,6 +18,9 @@ embedded_backend.ensure_backend()  # free Streamlit Community Cloud: runs the un
 
 def login_page() -> None:
     ui.page_header('MedSecure Sentinel', 'Healthcare IoT security monitoring — research prototype')
+    if api.public_demo() and st.button('← Back to the public demonstration'):
+        st.session_state.pop('admin_login', None)
+        st.rerun()
     left, right = st.columns([1, 1.2], gap='large')
     with left:
         with st.form('login'):
@@ -28,6 +31,7 @@ def login_page() -> None:
         if submitted:
             try:
                 api.login(username.strip(), password)
+                st.session_state.pop('admin_login', None)
                 st.rerun()
             except api.ApiError as exc:
                 st.error(exc.detail)
@@ -53,16 +57,27 @@ def sidebar() -> None:
     with st.sidebar:
         st.markdown('### 🛡️ MedSecure Sentinel')
         st.caption('Healthcare IoT security · research prototype')
-        st.markdown(f"Signed in as **{user.get('username', '?')}**  \nRole: {user.get('role', '?')}")
-        if st.button('Sign out', width='stretch'):
-            api.logout()
-            st.rerun()
+        if ui.read_only():
+            st.markdown('**Public demonstration**  \nRead-only: browse every section; nothing can be changed.')
+            if st.button('Administrator sign-in', width='stretch'):
+                st.session_state['admin_login'] = True
+                st.rerun()
+        else:
+            st.markdown(f"Signed in as **{user.get('username', '?')}**  \nRole: {user.get('role', '?')}")
+            if st.button('Sign out', width='stretch'):
+                api.logout()
+                st.rerun()
         st.divider()
         st.caption(ui.backend_status())
         st.caption('Data shown comes only from the MedSecure Sentinel API.')
 
 
-if not st.session_state.get('token'):
+if api.public_demo() and not st.session_state.get('token') and not st.session_state.get('admin_login'):
+    try:
+        api.start_viewer_session()
+    except api.ApiError:
+        pass  # backend offline: the sign-in page reports it
+if st.session_state.get('admin_login') or not st.session_state.get('token'):
     st.navigation([st.Page(login_page, title='Sign in', icon='🔐')], position='hidden').run()
 else:
     sidebar()

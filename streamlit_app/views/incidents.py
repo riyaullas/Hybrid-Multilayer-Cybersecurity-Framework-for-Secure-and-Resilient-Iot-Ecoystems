@@ -16,7 +16,7 @@ def incidents() -> None:
     ui.table([{'id': i['id'], 'created': ui.fmt_time(i['created_at']), 'severity': i['severity'], 'category': i['category'],
                'device_id': i['device_id'], 'title': i['title'], 'status': i['status'], 'assigned_to': i['assigned_to'],
                'source': (i.get('evidence') or {}).get('source') or ''} for i in items])
-    if not items:
+    if not items or ui.read_only():
         return
     st.markdown('**Update an incident**')
     by_id = {f"#{i['id']} · {i['title']} ({i['status']})": i for i in items}
@@ -50,8 +50,13 @@ def audit() -> None:
     data = ui.call(api.get, '/audit')
     if not data:
         return
-    ui.table([{'id': a['id'], 'time': ui.fmt_time(a['created_at']), 'actor': a['actor'], 'action': a['action'],
-               'resource': a['resource'], 'outcome': a['outcome']} for a in data['items']])
+    if data.get('redacted'):
+        st.caption('Public view: account names, sign-in records and request details are hidden.')
+        ui.table([{'id': a['id'], 'time': ui.fmt_time(a['created_at']), 'action': a['action'], 'resource': a['resource'],
+                   'outcome': a['outcome']} for a in data['items']])
+    else:
+        ui.table([{'id': a['id'], 'time': ui.fmt_time(a['created_at']), 'actor': a['actor'], 'action': a['action'],
+                   'resource': a['resource'], 'outcome': a['outcome']} for a in data['items']])
     st.caption('Latest 500 audit entries. Stored in the application database; not cryptographically tamper-proof.')
 
 
@@ -62,7 +67,16 @@ def risk_assessment() -> None:
     device = ui.pick_device('risk_device')
     if not device:
         return
-    if st.button('Recalculate risk', type='primary'):
+    if ui.read_only():  # the stored result of the latest calculation
+        e = ui.latest_event(device['device_id'], 'Risk assessment', require='scores')
+        st.session_state['risk_result'] = None if not e else {
+            'device_id': device['device_id'], 'risk_score': device['risk_score'], 'trust_score': device['trust_score'],
+            'risk_category': device['risk_category'], 'coverage_pct': e['evidence']['coverage_pct'], 'layer_scores': e['evidence']['scores'],
+            'layer_evidence': {}, 'unevaluated_layers': e['evidence'].get('unevaluated', []),
+            'note': f"Latest recorded calculation ({ui.fmt_time(e['created_at'])}). Recalculating is not available in the public read-only demonstration."}
+        if not e:
+            st.info('No risk calculation has been recorded for this device yet.')
+    elif st.button('Recalculate risk', type='primary'):
         st.session_state['risk_result'] = ui.call(api.post, f"/risk/{device['device_id']}/recalculate")
     res = st.session_state.get('risk_result')
     if not res or res['device_id'] != device['device_id']:
