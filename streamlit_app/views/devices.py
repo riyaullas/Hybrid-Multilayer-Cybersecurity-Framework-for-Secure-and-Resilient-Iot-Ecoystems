@@ -100,7 +100,7 @@ def trace() -> None:
 
 
 def render() -> None:
-    ui.page_header('Device Inventory', 'Registered medical IoT devices, dataset-based registration and full per-device traceability.')
+    ui.page_header('Device inventory', 'Registered medical IoT devices, dataset-based registration and full per-device traceability.')
     tabs = st.tabs(['Inventory', 'Register device', 'Device trace'])
     with tabs[0]:
         inventory()

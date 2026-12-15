@@ -52,11 +52,11 @@ def test_login_rejects_wrong_password_and_accepts_valid_credentials(backend):
     assert 'token' not in at.session_state
     at.text_input[0].input(backend['admin']['username'])
     at.text_input[1].input('wrong-password-value')
-    ok(button(at, 'Sign in').click().run())
+    ok(button(at, 'Sign in securely').click().run())
     assert any(e.startswith('Invalid username or password') for e in errors(at))
     assert 'token' not in at.session_state
     at.text_input[1].input(backend['admin']['password'])
-    ok(button(at, 'Sign in').click().run())
+    ok(button(at, 'Sign in securely').click().run())
     assert at.session_state['user'] == {'username': 'demo_admin', 'role': 'administrator'}
     # Signed in: the default page is the Overview; the token is never rendered.
     assert 'Security Overview' in texts(at)
@@ -267,7 +267,9 @@ def test_admin_creates_account_and_analyst_cannot(tokens, backend):
 # --- Security regression: infrastructure details and login lockout ----------------------------------------
 
 def _all_text(at) -> str:
-    return texts(at) + '\n'.join(str(c.value) for c in at.sidebar.caption) + '\n'.join(str(m.value) for m in at.sidebar.markdown)
+    import re  # the shared stylesheet is not page text (its CSS contains values such as 'font-size:9px')
+    raw = texts(at) + '\n'.join(str(c.value) for c in at.sidebar.caption) + '\n'.join(str(m.value) for m in at.sidebar.markdown)
+    return re.sub(r'<style>.*?</style>', '', raw, flags=re.S)
 
 
 def test_backend_status_is_shown_without_the_backend_address(backend):
@@ -277,9 +279,8 @@ def test_backend_status_is_shown_without_the_backend_address(backend):
     assert backend['url'] not in page_text and '127.0.0.1' not in page_text
     at.text_input[0].input(backend['admin']['username'])
     at.text_input[1].input(backend['admin']['password'])
-    ok(button(at, 'Sign in').click().run())
-    sidebar = '\n'.join(str(c.value) for c in at.sidebar.caption)
-    assert 'Backend: Online' in sidebar and backend['url'] not in _all_text(at)
+    ok(button(at, 'Sign in securely').click().run())
+    assert 'API connected' in _all_text(at) and backend['url'] not in _all_text(at)  # top-bar status once signed in
 
 
 def test_offline_backend_is_reported_without_the_address(backend, monkeypatch):
@@ -289,7 +290,7 @@ def test_offline_backend_is_reported_without_the_address(backend, monkeypatch):
     assert 'Backend: Offline' in _all_text(at)
     at.text_input[0].input('someone')
     at.text_input[1].input('some-password-value')
-    ok(button(at, 'Sign in').click().run())
+    ok(button(at, 'Sign in securely').click().run())
     assert errors(at) == ['The MedSecure Sentinel service is offline or unreachable. Please try again shortly.']
     assert unused not in _all_text(at) and ':9' not in _all_text(at)
 
@@ -304,10 +305,10 @@ def test_login_rate_limit_through_the_streamlit_sign_in(tokens, backend):
     at.text_input[0].input(creds['username'])
     for i in range(5):
         at.text_input[1].input(f'wrong-password-{i}')
-        ok(button(at, 'Sign in').click().run())
+        ok(button(at, 'Sign in securely').click().run())
         assert errors(at) == ['Invalid username or password, or too many failed attempts. Try again later.']
     at.text_input[1].input(creds['password'])
-    ok(button(at, 'Sign in').click().run())
+    ok(button(at, 'Sign in securely').click().run())
     assert 'token' not in at.session_state
     assert errors(at) == ['Too many failed sign-in attempts from this connection. Please wait 15 minute(s) and try again.']
     audit = requests.get(backend['url'] + '/api/v1/audit', headers=h, timeout=30).json()['items']

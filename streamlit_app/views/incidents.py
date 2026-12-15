@@ -98,6 +98,25 @@ def risk_assessment() -> None:
     st.caption(res.get('note', ''))
 
 
+def render_risk() -> None:
+    ui.page_header('Trust & risk engine', 'Explainable device risk: the latest evidence from each security layer, combined with configured weights.')
+    risk_assessment()
+
+
+def render_incidents() -> None:
+    ui.page_header('Security incidents', 'Incident response workflow and the security event log, each entry labelled by its data source.')
+    tabs = st.tabs(['Incidents', 'Event log'])
+    with tabs[0]:
+        incidents()
+    with tabs[1]:
+        events()
+
+
+def render_audit() -> None:
+    ui.page_header('Audit logs', 'Who did what and when: every security-relevant action recorded by the application.')
+    audit()
+
+
 def render() -> None:
     ui.page_header('Risk, Incidents & Audit', 'Risk assessment, incident response, the security event log and the audit trail.')
     tabs = st.tabs(['Risk assessment', 'Incidents', 'Event log', 'Audit trail'])

@@ -94,8 +94,18 @@ def manual_ai() -> None:
             st.caption(res['warning'])
 
 
+def render_dataset() -> None:
+    ui.page_header('Network traffic analysis', 'Random Forest attack detection on each registered device\'s held-out flows from the DMP IoMT dataset.')
+    device_ai()
+
+
+def render_model() -> None:
+    ui.page_header('Network traffic AI', 'CICIoMT2024 Random Forest attack classifier for individual network flows.')
+    manual_ai()
+
+
 def render() -> None:
-    ui.page_header('Network Traffic AI', 'Machine-learning classification of network flows.')
+    ui.page_header('Network traffic AI', 'Machine-learning classification of network flows.')
     tabs = st.tabs(['Device-linked (DMP IoMT dataset)', 'Manual flow (CICIoMT2024 model)'])
     with tabs[0]:
         device_ai()

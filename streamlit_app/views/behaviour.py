@@ -70,7 +70,7 @@ def benchmark() -> None:
 
 
 def render() -> None:
-    ui.page_header('Behavioural AI', 'Isolation Forest anomaly detection on device telemetry (synthetic feature space).')
+    ui.page_header('Behavioral AI Lab', 'Isolation Forest anomaly detection on device telemetry (synthetic feature space).')
     tabs = st.tabs(['Analyse telemetry', 'Model benchmark'])
     with tabs[0]:
         inference()

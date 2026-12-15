@@ -13,7 +13,7 @@ def _reset(device_id: str) -> None:
 
 
 def render() -> None:
-    ui.page_header('Device Authentication', 'RSA-PSS with SHA-256 challenge–response verification with one-time challenges (replay protection).')
+    ui.page_header('Device authentication', 'RSA-PSS with SHA-256 challenge–response verification with one-time challenges (replay protection).')
     ui.note('Each registered device has an RSA key pair created at registration. In this demonstration the backend signs the '
             'challenge on the device\'s behalf with its server-side private key (development simulation of the device). '
             'Verification, replay rejection, incidents and risk updates are the real backend logic and are recorded as '

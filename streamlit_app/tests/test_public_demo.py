@@ -15,7 +15,10 @@ from conftest import APP_DIR
 
 pytest.importorskip('fastapi', reason='backend packages are not installed in this environment (see requirements.txt)')
 
-VIEWS = ['overview', 'devices', 'authentication', 'communication', 'network_ai', 'image_detection', 'behaviour', 'incidents']
+# Every page in the public sidebar (module:function), in sidebar order, plus the combined views the pages are built from.
+VIEWS = ['overview:render', 'devices:render', 'authentication:render', 'behaviour:render', 'communication:render',
+         'network_ai:render_dataset', 'network_ai:render_model', 'image_detection:render', 'incidents:render_risk',
+         'incidents:render_incidents', 'incidents:render_audit', 'network_ai:render', 'incidents:render']
 WRITE_ACTIONS = {'Register device', 'Generate challenge', 'Sign challenge (simulated device)', 'Verify signature',
                  'Analyse communication', 'Run simulated scenario', 'Predict all held-out flows', 'Predict this record',
                  'Classify flow', 'Run Isolation Forest', 'Classify image', 'Save', 'Recalculate risk', 'Create account'}
@@ -36,17 +39,19 @@ def counts():
     with sqlite3.connect(db) as con:
         return {t: con.execute(f'select count(*) from {t}').fetchone()[0] for t in ('users', 'devices', 'events', 'incidents', 'audit_logs')}
 before = counts(); out['pages'] = {}
+out['sidebar_links'] = [str(link.label) for link in at.get('page_link')]
 for v in views:
-    p = AppTest.from_string(f'import sys\nsys.path.insert(0, {app_dir!r})\nfrom views import {v}\n{v}.render()\n', default_timeout=300)
+    mod, fn = v.split(':')
+    p = AppTest.from_string(f'import sys\nsys.path.insert(0, {app_dir!r})\nfrom views import {mod}\n{mod}.{fn}()\n', default_timeout=300)
     p.session_state['token'] = token; p.session_state['user'] = user
     p.run()
     info = {'exceptions': [e.value for e in p.exception], 'errors': [e.value for e in p.error], 'buttons': [b.label for b in p.button],
             'uploaders': len(p.get('file_uploader')), 'metrics': [str(m.value) for m in p.metric], 'tables': len(p.dataframe),
-            'info': [str(i.value) for i in p.info]}
-    if v == 'behaviour':
+            'info': [str(i.value) for i in p.info], 'text': ' '.join(str(m.value) for m in p.markdown)}
+    if v == 'behaviour:render':
         next(b for b in p.button if b.label == 'Run benchmark').click().run()
         info['benchmark_metrics'] = [m.label for m in p.metric]
-    if v == 'incidents':
+    if v in ('incidents:render', 'incidents:render_audit'):
         info['audit_columns'] = list(p.dataframe[-1].value.columns)
     out['pages'][v] = info
 out['counts_unchanged'] = counts() == before
@@ -55,7 +60,7 @@ out['counts'] = before
 next(b for b in at.button if b.label == 'Administrator sign-in').click().run()
 out['admin_inputs'] = [t.label for t in at.text_input]
 at.text_input[0].input(admin); at.text_input[1].input(password)
-next(b for b in at.button if b.label == 'Sign in').click().run()
+next(b for b in at.button if b.label == 'Sign in securely').click().run()
 out['admin_user'] = at.session_state['user']
 next(b for b in at.button if b.label == 'Sign out').click().run()
 out['after_sign_out'] = at.session_state['user']
@@ -95,17 +100,24 @@ def test_every_section_renders_without_errors_or_write_actions(public_app, view)
 def test_sections_show_real_dataset_results_recorded_at_start_up(public_app):
     pages = public_app['pages']
     assert public_app['counts']['devices'] == 2  # the two legitimate dataset devices
-    assert pages['communication']['metrics'][0] in ('High', 'Medium', 'Low', 'Info')  # recorded dataset analysis
-    assert pages['network_ai']['tables'] >= 3  # profile, recorded held-out run, records
-    assert pages['overview']['tables'] >= 1
-    assert pages['behaviour']['benchmark_metrics'][:3] == ['Precision', 'Recall', 'F1']
-    for view in ('authentication', 'image_detection', 'behaviour'):
-        assert any('public read-only demonstration' in i for i in pages[view]['info']), view
+    assert pages['communication:render']['metrics'][0] in ('High', 'Medium', 'Low', 'Info')  # recorded dataset analysis
+    assert pages['network_ai:render_dataset']['tables'] >= 3  # profile, recorded held-out run, records
+    assert pages['overview:render']['tables'] >= 1
+    assert pages['behaviour:render']['benchmark_metrics'][:3] == ['Precision', 'Recall', 'F1']
+    for view in ('authentication:render', 'image_detection:render', 'behaviour:render', 'network_ai:render_model'):
+        assert 'public read-only demonstration' in pages[view]['text'], view
 
 
 def test_browsing_changes_nothing_and_the_audit_view_is_redacted(public_app):
     assert public_app['counts_unchanged']
-    assert public_app['pages']['incidents']['audit_columns'] == ['id', 'time', 'action', 'resource', 'outcome']
+    for view in ('incidents:render', 'incidents:render_audit'):
+        assert public_app['pages'][view]['audit_columns'] == ['id', 'time', 'action', 'resource', 'outcome']
+
+
+def test_sidebar_lists_the_ten_sections_in_the_original_order(public_app):
+    assert public_app['sidebar_links'] == ['Overview', 'Device Inventory', 'Device Authentication', 'Behavioral AI Lab',
+                                           'Communication Security', 'Network Traffic Analysis', 'Network Traffic AI',
+                                           'Image-Based Detection', 'Trust & Risk Engine', 'Security Incidents', 'Audit Logs']
 
 
 def test_administrator_can_still_sign_in_and_sign_out_returns_to_the_public_view(public_app):

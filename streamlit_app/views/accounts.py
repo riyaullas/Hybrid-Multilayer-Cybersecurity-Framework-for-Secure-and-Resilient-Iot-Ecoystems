@@ -6,7 +6,7 @@ import ui
 
 
 def render() -> None:
-    ui.page_header('User Accounts', 'Create accounts for teammates and examiners. Public sign-up is disabled on the hosted demo.')
+    ui.page_header('User accounts', 'Create accounts for teammates and examiners. Public sign-up is disabled on the hosted demo.')
     if not ui.is_admin():
         st.info('Only administrators can create accounts.')
         return

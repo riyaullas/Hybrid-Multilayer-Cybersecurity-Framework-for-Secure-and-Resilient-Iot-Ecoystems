@@ -19,7 +19,7 @@ at = AppTest.from_file(app, default_timeout=300).run()
 assert not at.exception, [e.value for e in at.exception]
 status = [c.value for c in at.caption if 'Backend' in c.value]
 at.text_input[0].input(sys.argv[2]); at.text_input[1].input(sys.argv[3])
-next(b for b in at.button if b.label == 'Sign in').click().run()
+next(b for b in at.button if b.label == 'Sign in securely').click().run()
 assert not at.exception, [e.value for e in at.exception]
 import api, os, requests
 url = os.environ['BACKEND_URL']

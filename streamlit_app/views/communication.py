@@ -71,7 +71,7 @@ def simulation() -> None:
 
 
 def render() -> None:
-    ui.page_header('Communication Security', 'Man-in-the-middle and spoofing indicators from dataset flows, with a separate simulation.')
+    ui.page_header('Communication security', 'Man-in-the-middle and spoofing indicators from dataset flows, with a separate simulation.')
     dataset_analysis()
     st.divider()
     simulation()

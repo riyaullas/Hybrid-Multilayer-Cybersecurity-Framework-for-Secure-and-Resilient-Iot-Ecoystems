@@ -1,13 +1,42 @@
+# MedSecure Sentinel design (same palette and type as the React frontend, frontend/src/styles.css).
 [theme]
-base = "light"
-primaryColor = "#0f766e"
-backgroundColor = "#ffffff"
-secondaryBackgroundColor = "#f1f5f9"
-textColor = "#0f172a"
+base = "dark"
+primaryColor = "#35c2c9"
+backgroundColor = "#080e19"
+secondaryBackgroundColor = "#111c2b"
+textColor = "#e7edf7"
+linkColor = "#5ce1e6"
+linkUnderline = false
+borderColor = "#243247"
+showWidgetBorder = true
+baseRadius = "8px"
+buttonRadius = "7px"
+baseFontSize = 14
+font = "'DM Sans':https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap"
+headingFont = "'Space Grotesk':https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&display=swap"
+headingFontWeights = 600
+metricValueFontSize = "1.7rem"
+metricValueFontWeight = 600
+codeBackgroundColor = "#0b1421"
+codeTextColor = "#a9c7da"
+dataframeBorderColor = "#25344a"
+dataframeHeaderBackgroundColor = "#111d2d"
+dataframeHeaderTextColor = "#8191a8"
+chartCategoricalColors = ["#36bfc6", "#f2b75b", "#ff727e", "#4bd4a0", "#8b9cf7", "#91a0b7"]
+redColor = "#ff727e"
+orangeColor = "#f2b75b"
+greenColor = "#4bd4a0"
+blueColor = "#5ce1e6"
+
+[theme.sidebar]
+backgroundColor = "#0c1422"
+secondaryBackgroundColor = "#101c2b"
+borderColor = "#1b2a3d"
 
 [client]
 toolbarMode = "viewer"
 showErrorDetails = "none"
+showSidebarNavigation = false
 
 [server]
 maxUploadSize = 2
