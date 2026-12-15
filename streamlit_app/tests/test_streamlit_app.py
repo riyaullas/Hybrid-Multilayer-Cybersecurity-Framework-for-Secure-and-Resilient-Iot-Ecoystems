@@ -59,7 +59,7 @@ def test_login_rejects_wrong_password_and_accepts_valid_credentials(backend):
     ok(button(at, 'Sign in securely').click().run())
     assert at.session_state['user'] == {'username': 'demo_admin', 'role': 'administrator'}
     # Signed in: the default page is the Overview; the token is never rendered.
-    assert 'Security Overview' in texts(at)
+    assert 'Security overview' in texts(at)
     assert at.session_state['token'] not in texts(at)
     ok(next(b for b in at.sidebar.button if b.label == 'Sign out').click().run())
     assert 'token' not in at.session_state
@@ -220,10 +220,10 @@ def test_image_detection_page_and_backend_call(tokens, backend):
 
 def test_overview_reflects_activity_with_sources(tokens):
     at = ok(page('overview', tokens['admin']))
-    metrics = {m.label: m.value for m in at.metric}
-    assert metrics['Registered devices'] == '2' and metrics['Dataset-linked'] == '2'
-    assert metrics['Dataset records'] == '16,318'
-    assert 'Latest Network Traffic AI runs' in texts(at)
+    text = texts(at)
+    assert '<div class="ms-metric-label">Registered devices</div><div class="ms-metric-value">2</div>' in text
+    assert '2 linked to dataset records' in text and 'of 16,318 labelled flows' in text
+    assert 'Network traffic AI predictions on held-out dataset flows' in text and 'Held-out flows' in text
 
 
 def test_incident_update_and_audit_trail(tokens, backend):

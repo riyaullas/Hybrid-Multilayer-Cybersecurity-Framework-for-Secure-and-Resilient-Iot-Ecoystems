@@ -102,7 +102,9 @@ def test_sections_show_real_dataset_results_recorded_at_start_up(public_app):
     assert public_app['counts']['devices'] == 2  # the two legitimate dataset devices
     assert pages['communication:render']['metrics'][0] in ('High', 'Medium', 'Low', 'Info')  # recorded dataset analysis
     assert pages['network_ai:render_dataset']['tables'] >= 3  # profile, recorded held-out run, records
-    assert pages['overview:render']['tables'] >= 1
+    overview = pages['overview:render']['text']
+    assert '84:3a:4b:0f:5b:94' in overview and 'b8:ca:3a:cf:0b:87' in overview  # the two real dataset devices
+    assert 'Held-out flows' in overview  # recorded held-out predictions
     assert pages['behaviour:render']['benchmark_metrics'][:3] == ['Precision', 'Recall', 'F1']
     for view in ('authentication:render', 'image_detection:render', 'behaviour:render', 'network_ai:render_model'):
         assert 'public read-only demonstration' in pages[view]['text'], view
