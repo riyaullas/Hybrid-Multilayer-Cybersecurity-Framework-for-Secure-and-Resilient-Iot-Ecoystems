@@ -28,7 +28,8 @@ starts the unchanged FastAPI backend inside the Streamlit app, in production mod
 
 ### Public read-only demonstration (`PUBLIC_DEMO = true`)
 
-Visitors open the Overview directly, without signing in, and can browse every section. Nothing they do can change data:
+Visitors open the Overview directly, without signing in, and can browse every section from the sidebar (the same sections, in the same
+order, as the React dashboard). The top bar shows **READ-ONLY DEMO** and **Public visitor**. Nothing they do can change data:
 - Each browser session gets a token for the backend's **viewer** role. The backend itself refuses every viewer request except reads
   (and the synthetic Behavioural AI benchmark, which stores nothing), so the restriction does not depend on the Streamlit pages.
 - Actions that would change records are replaced by a 🔒 notice: device registration, the authentication challenge (it uses device
@@ -183,7 +184,7 @@ The interactive admin script also works from a shell in the container (`railway 
 
 ## 5. Pre-demonstration checklist
 
-- [ ] `/health` returns `ok`; the Streamlit sidebar shows **Backend: Online**.
+- [ ] `/health` returns `ok`; the Streamlit top bar shows **API connected** (on the sign-in page: **Backend: Online**).
 - [ ] Sign-in works, and an anonymous `POST /api/v1/auth/register` returns **403**.
 - [ ] Five wrong passwords for a test account from one browser block that browser for that account (HTTP 429, 15 minutes). The same
       account still signs in from another network (for example a phone on mobile data), and other accounts are unaffected.

@@ -191,6 +191,7 @@ JWT_SECRET=<long-random-secret> docker compose up --build
 ### Hosted demonstration (Streamlit)
 
 A separate Streamlit frontend (`streamlit_app/`) presents the core modules through the same backend API, for a hosted demonstration.
+It uses the same dark navy and cyan design, sidebar sections and page structure as the React dashboard.
 On free Streamlit Community Cloud the app starts the unchanged backend inside itself (data resets when the app restarts).
 With `PUBLIC_DEMO = true` it is a public read-only demonstration: visitors browse all sections without signing in and cannot change anything.
 For persistent data, the backend is deployed separately on Railway or Render from `Dockerfile.backend` with a persistent volume.
