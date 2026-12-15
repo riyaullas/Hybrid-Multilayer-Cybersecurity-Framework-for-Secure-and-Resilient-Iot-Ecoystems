@@ -25,6 +25,22 @@ starts the unchanged FastAPI backend inside the Streamlit app, in production mod
   exceeding resources, use the two-service setup below.
 - `BOOTSTRAP_ADMIN_PASSWORD` must stay in the secrets so the administrator can be recreated. Streamlit secrets are private to the app owner.
 
+### Administrator cannot sign in after changing the secrets
+
+`BOOTSTRAP_ADMIN_USERNAME` / `BOOTSTRAP_ADMIN_PASSWORD` only **create** the first administrator. Once an administrator exists,
+changing them has no effect, and the app log says `BOOTSTRAP_ADMIN_* ignored: an administrator already exists (<name>)`.
+To set that administrator's password from the secrets, without touching any other data:
+
+1. In the secrets, set `BOOTSTRAP_ADMIN_USERNAME` to the existing administrator's name (shown in that log line), set
+   `BOOTSTRAP_ADMIN_PASSWORD` to the new password (12+ characters), and add `ADMIN_PASSWORD_RESET = true`.
+2. Reboot the app. The log shows `Administrator password reset from deployment secrets: <name>`. The reset also clears that
+   account's failed-login count and lock, and is recorded in the audit trail as `user.admin_password_reset`.
+3. Sign in, then **remove `ADMIN_PASSWORD_RESET`** from the secrets.
+
+The reset never creates a second administrator or promotes another user; a wrong username stops start-up with an error listing the
+existing administrators. If the sign-in page says *Too many failed sign-in attempts from this connection*, wait 15 minutes or
+reboot (that block is kept in memory only). The same switch works on Railway or Render as a service variable.
+
 The rest of this guide describes the two-service setup with a persistent backend (Railway or Render), which keeps data across restarts.
 
 This guide publishes MedSecure Sentinel as two hosted services:
@@ -64,6 +80,7 @@ container image. The hosted backend starts with an empty database on its own per
 | `LOGIN_RATE_WINDOW_MINUTES` / `LOGIN_RATE_BLOCK_MINUTES` | No | `15` / `15` (default) | Counting window and block length for the two limits above. |
 | `LOGIN_MAX_FAILURES` | No | `20` (default) | Account-wide backstop: consecutive failed sign-ins from any mix of connections before the account is locked. |
 | `LOGIN_LOCKOUT_MINUTES` | No | `15` (default) | How long the account lock lasts; it expires on its own. |
+| `ADMIN_PASSWORD_RESET` | No | `true` only while recovering access | Sets the existing administrator `BOOTSTRAP_ADMIN_USERNAME`'s password to `BOOTSTRAP_ADMIN_PASSWORD` and clears its lock at start-up. Remove after signing in. |
 | `SIGNUP_MODE` | No | `admin` (production default) | `admin`: only an administrator can create accounts. `open`: public analyst sign-up (local development only). Unknown values behave as `admin`. |
 | `DEPLOYMENT_MODE` | Preset | `production` (set in `Dockerfile.backend`) | Enables the production checks above. |
 | `DATABASE_URL` | Preset | `sqlite:////data/medsecure.db` | Database on the persistent volume. |

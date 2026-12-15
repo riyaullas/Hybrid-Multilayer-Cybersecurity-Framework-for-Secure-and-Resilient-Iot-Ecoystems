@@ -42,3 +42,31 @@ def test_app_starts_the_backend_itself_without_a_backend_url(tmp_path):
     assert out['url'].startswith('http://127.0.0.1:')  # never a public address
     assert out['mode'] == 'production' and out['signup'] == 403  # production protections stay on
     assert (tmp_path / 'data' / 'medsecure.db').exists() and out['proxy_key_set']
+
+
+def _run_app(tmp_path, username, password, extra=None):
+    env = {k: v for k, v in os.environ.items() if k not in ('BACKEND_URL', 'JWT_SECRET', 'FRONTEND_PROXY_KEY', 'DATABASE_URL', 'DEVICE_KEY_DIR',
+                                                         'DEPLOYMENT_MODE', 'ADMIN_PASSWORD_RESET')}
+    env.update({'MEDSECURE_DATA_DIR': str(tmp_path / 'data'), 'BOOTSTRAP_ADMIN_USERNAME': username, 'BOOTSTRAP_ADMIN_PASSWORD': password, **(extra or {})})
+    r = subprocess.run([sys.executable, '-c', SCRIPT, str(APP_DIR / 'streamlit_app.py'), username, password],
+                       cwd=tmp_path, env=env, capture_output=True, text=True, timeout=600)
+    assert r.returncode == 0, r.stderr[-3000:]
+    return json.loads(r.stdout.strip().splitlines()[-1]), r.stdout + r.stderr
+
+
+def test_changed_admin_password_needs_the_reset_switch_and_keeps_existing_data(tmp_path):
+    """Restarting on the same data with a new BOOTSTRAP_ADMIN_PASSWORD: ignored (and logged) until ADMIN_PASSWORD_RESET is set."""
+    old, new = secrets.token_urlsafe(18), secrets.token_urlsafe(18)
+    first, _ = _run_app(tmp_path, 'cloud_admin', old)
+    assert first['signed_in']
+    ignored, log = _run_app(tmp_path, 'cloud_admin', new)
+    assert not ignored['signed_in'] and 'BOOTSTRAP_ADMIN_* ignored: an administrator already exists (cloud_admin)' in log
+    reset, log = _run_app(tmp_path, 'cloud_admin', new, {'ADMIN_PASSWORD_RESET': 'true'})
+    assert reset['signed_in'] and reset['user'] == {'username': 'cloud_admin', 'role': 'administrator'}
+    assert 'Administrator password reset from deployment secrets: cloud_admin' in log
+    assert new not in log and old not in log  # passwords never appear in the logs
+    import sqlite3
+    with sqlite3.connect(tmp_path / 'data' / 'medsecure.db') as con:  # same database, one administrator, audit kept
+        assert con.execute("select count(*) from users where role='administrator'").fetchone()[0] == 1
+        actions = [a for (a,) in con.execute('select action from audit_logs order by id')]
+    assert actions[0] == 'user.bootstrap_admin' and 'user.admin_password_reset' in actions  # earlier records preserved

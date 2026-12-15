@@ -26,7 +26,7 @@ def env(tmp_path, monkeypatch):
 
     previous = app.dependency_overrides.get(get_db)
     app.dependency_overrides[get_db] = override
-    for var in ('SIGNUP_MODE', 'BOOTSTRAP_ADMIN_USERNAME', 'BOOTSTRAP_ADMIN_PASSWORD'):
+    for var in ('SIGNUP_MODE', 'BOOTSTRAP_ADMIN_USERNAME', 'BOOTSTRAP_ADMIN_PASSWORD', 'ADMIN_PASSWORD_RESET'):
         monkeypatch.delenv(var, raising=False)
     yield TestClient(app), Session
     if previous is None: app.dependency_overrides.pop(get_db, None)
@@ -107,3 +107,93 @@ def test_bootstrap_admin_rejects_short_password(env, monkeypatch):
     monkeypatch.setenv('BOOTSTRAP_ADMIN_PASSWORD', 'short')
     with Session() as db, pytest.raises(RuntimeError):
         main.bootstrap_admin(db)
+
+
+# --- Administrator password reset (ADMIN_PASSWORD_RESET) -----------------------------------------------
+
+NEW_PASSWORD = 'A-brand-new-admin-password!'
+
+
+def _existing_admin(Session, monkeypatch):
+    monkeypatch.setenv('BOOTSTRAP_ADMIN_USERNAME', 'chief')
+    monkeypatch.setenv('BOOTSTRAP_ADMIN_PASSWORD', PASSWORD)
+    with Session() as db:
+        main.bootstrap_admin(db)
+        db.add(User(username='analyst1', password_hash=main.hash_password(PASSWORD), role='analyst')); db.commit()
+
+
+def test_changed_bootstrap_secrets_do_not_change_an_existing_administrator(env, monkeypatch):
+    """The reported problem: new secrets alone are ignored once an administrator exists."""
+    client, Session = env
+    _existing_admin(Session, monkeypatch)
+    monkeypatch.setenv('BOOTSTRAP_ADMIN_PASSWORD', NEW_PASSWORD)
+    with Session() as db:
+        assert main.bootstrap_admin(db) is None and main.reset_admin_password(db) is None
+    assert client.post('/api/v1/auth/login', json={'username': 'chief', 'password': NEW_PASSWORD}).status_code == 401
+
+
+def test_reset_sets_the_password_and_clears_the_lock_without_touching_anything_else(env, monkeypatch):
+    client, Session = env
+    _existing_admin(Session, monkeypatch)
+    with Session() as db:  # the administrator is locked out after repeated failures
+        chief = db.query(User).filter_by(username='chief').one()
+        chief.failed_logins, chief.locked_until = 7, main.datetime.now(main.timezone.utc) + main.timedelta(minutes=15)
+        before = {u.username: u.password_hash for u in db.query(User).all()}
+        audit_before = db.query(Audit).count(); db.commit()
+    monkeypatch.setenv('BOOTSTRAP_ADMIN_PASSWORD', NEW_PASSWORD)
+    monkeypatch.setenv('ADMIN_PASSWORD_RESET', 'true')
+    with Session() as db:
+        assert main.reset_admin_password(db) == 'chief'
+        chief = db.query(User).filter_by(username='chief').one()
+        assert chief.failed_logins == 0 and chief.locked_until is None and chief.role == 'administrator'
+        assert main.verify_password(NEW_PASSWORD, chief.password_hash) and NEW_PASSWORD not in chief.password_hash
+        assert chief.password_hash.startswith(before['chief'].split('$')[0])  # same hashing scheme
+        assert db.query(User).filter_by(username='analyst1').one().password_hash == before['analyst1']  # others untouched
+        assert db.query(User).count() == 2
+        assert db.query(Audit).count() == audit_before + 1
+        entry = db.query(Audit).filter_by(action='user.admin_password_reset').one()
+        assert entry.actor == 'system' and entry.resource == 'chief'
+    monkeypatch.delenv('ADMIN_PASSWORD_RESET')
+    assert client.post('/api/v1/auth/login', json={'username': 'chief', 'password': PASSWORD}).status_code == 401
+    assert client.post('/api/v1/auth/login', json={'username': 'chief', 'password': NEW_PASSWORD}).status_code == 200
+
+
+@pytest.mark.parametrize('value', ['', 'false', '0', 'no'])
+def test_reset_only_runs_when_explicitly_enabled(env, monkeypatch, value):
+    _, Session = env
+    _existing_admin(Session, monkeypatch)
+    monkeypatch.setenv('BOOTSTRAP_ADMIN_PASSWORD', NEW_PASSWORD)
+    monkeypatch.setenv('ADMIN_PASSWORD_RESET', value)
+    with Session() as db:
+        assert main.reset_admin_password(db) is None
+        assert main.verify_password(PASSWORD, db.query(User).filter_by(username='chief').one().password_hash)
+
+
+def test_reset_refuses_unknown_usernames_non_administrators_and_short_passwords(env, monkeypatch):
+    _, Session = env
+    _existing_admin(Session, monkeypatch)
+    monkeypatch.setenv('ADMIN_PASSWORD_RESET', 'true')
+    monkeypatch.setenv('BOOTSTRAP_ADMIN_PASSWORD', NEW_PASSWORD)
+    monkeypatch.setenv('BOOTSTRAP_ADMIN_USERNAME', 'new_name')
+    with Session() as db, pytest.raises(RuntimeError, match='Existing administrators: chief'):
+        main.reset_admin_password(db)  # never creates a second administrator
+    monkeypatch.setenv('BOOTSTRAP_ADMIN_USERNAME', 'analyst1')
+    with Session() as db, pytest.raises(RuntimeError, match='not an administrator'):
+        main.reset_admin_password(db)  # never promotes another user
+    monkeypatch.setenv('BOOTSTRAP_ADMIN_USERNAME', 'chief')
+    monkeypatch.setenv('BOOTSTRAP_ADMIN_PASSWORD', 'short')
+    with Session() as db, pytest.raises(RuntimeError, match='at least 12'):
+        main.reset_admin_password(db)
+    with Session() as db:
+        assert db.query(User).count() == 2 and db.query(User).filter_by(username='analyst1').one().role == 'analyst'
+        assert main.verify_password(PASSWORD, db.query(User).filter_by(username='chief').one().password_hash)
+
+
+def test_reset_with_no_administrator_falls_back_to_bootstrap(env, monkeypatch):
+    _, Session = env
+    monkeypatch.setenv('ADMIN_PASSWORD_RESET', 'true')
+    monkeypatch.setenv('BOOTSTRAP_ADMIN_USERNAME', 'chief')
+    monkeypatch.setenv('BOOTSTRAP_ADMIN_PASSWORD', NEW_PASSWORD)
+    with Session() as db:
+        assert main.reset_admin_password(db) is None
+        assert main.bootstrap_admin(db) == 'chief'

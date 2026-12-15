@@ -343,6 +343,29 @@ def bootstrap_admin(db):
     if db.query(User).filter_by(username=username).first(): raise RuntimeError(f'Cannot bootstrap administrator: user {username!r} already exists with another role.')
     db.add(User(username=username,password_hash=hash_password(password),role='administrator')); audit(db,'system','user.bootstrap_admin',username); db.commit()
     return username
+def _reset_requested(): return os.getenv('ADMIN_PASSWORD_RESET','').strip().lower() in ('1','true','yes')
+def reset_admin_password(db):
+    """Recover administrator access from deployment secrets, only when ADMIN_PASSWORD_RESET is explicitly enabled.
+
+    Sets the password of the existing administrator named BOOTSTRAP_ADMIN_USERNAME to BOOTSTRAP_ADMIN_PASSWORD (hashed as
+    usual) and clears that account's failed-login count and lock. Nothing else changes: no other account, device, key,
+    incident or audit record is touched, and rate limiting stays on. It never creates an administrator when one already
+    exists and never promotes another user, so a mistyped username stops start-up with a clear error instead.
+    Remove ADMIN_PASSWORD_RESET after the first successful sign-in."""
+    if not _reset_requested(): return None
+    username=os.getenv('BOOTSTRAP_ADMIN_USERNAME','').strip(); password=os.getenv('BOOTSTRAP_ADMIN_PASSWORD','')
+    if not username or not password: raise RuntimeError('ADMIN_PASSWORD_RESET needs BOOTSTRAP_ADMIN_USERNAME and BOOTSTRAP_ADMIN_PASSWORD.')
+    if len(password)<12: raise RuntimeError('BOOTSTRAP_ADMIN_PASSWORD must be at least 12 characters.')
+    u=db.query(User).filter_by(username=username).first()
+    admins=[a.username for a in db.query(User).filter_by(role='administrator').order_by(User.id).all()]
+    if u is None:
+        if not admins: return None  # no administrator yet: the normal bootstrap creates one
+        raise RuntimeError(f'ADMIN_PASSWORD_RESET: no administrator named {username!r}. Existing administrators: {", ".join(admins)}. '
+                           'Set BOOTSTRAP_ADMIN_USERNAME to one of them.')
+    if u.role!='administrator': raise RuntimeError(f'ADMIN_PASSWORD_RESET: {username!r} is not an administrator; its role is not changed.')
+    u.password_hash=hash_password(password); u.failed_logins=0; u.locked_until=None; u.active=True
+    audit(db,'system','user.admin_password_reset',username,metadata={'trigger':'ADMIN_PASSWORD_RESET'}); db.commit()
+    return username
 # Login brute-force protection, in two layers:
 #  1. Per source (login_throttle): LOGIN_RATE_MAX_FAILURES_PER_ACCOUNT failures from one source for one username, or
 #     LOGIN_RATE_MAX_FAILURES_PER_SOURCE failures from one source overall, block that source for LOGIN_RATE_BLOCK_MINUTES
@@ -759,5 +782,12 @@ def network_traffic_analysis(body: NetworkTrafficIn, db: Session = Depends(get_d
 def _bootstrap_admin_on_startup():
     from .database import SessionLocal
     with SessionLocal() as db:
-        created=bootstrap_admin(db)
-    if created: print(f'Bootstrap administrator created: {created}')
+        reset=reset_admin_password(db)
+        created=None if reset else bootstrap_admin(db)
+        admins=[a.username for a in db.query(User).filter_by(role='administrator').order_by(User.id).all()]
+    if reset: print(f'Administrator password reset from deployment secrets: {reset}. Remove ADMIN_PASSWORD_RESET now.')
+    elif created: print(f'Bootstrap administrator created: {created}')
+    elif os.getenv('BOOTSTRAP_ADMIN_USERNAME') and os.getenv('BOOTSTRAP_ADMIN_PASSWORD'):
+        # Changing the bootstrap secrets never changes an existing administrator; say so instead of failing silently.
+        print(f'BOOTSTRAP_ADMIN_* ignored: an administrator already exists ({", ".join(admins)}). '
+              'To set that administrator\'s password from the secrets, also set ADMIN_PASSWORD_RESET=true and restart.')
