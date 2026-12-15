@@ -56,7 +56,22 @@ def _start() -> str:
         if _setting(name):
             os.environ[name] = _setting(name)
 
-    sys.path.insert(0, str(BACKEND_DIR))
+    # A backend already running in this process (the cache was cleared, or this module was reloaded after an update):
+    # reuse it instead of starting a second one.
+    running = os.environ.get('MEDSECURE_EMBEDDED_URL')
+    if running and any(t.name == 'medsecure-backend' and t.is_alive() for t in threading.enumerate()):
+        try:
+            if requests.get(running + '/health', timeout=2).ok:
+                return running
+        except requests.RequestException:
+            pass
+    # No backend is running (first start, or the last attempt failed). Import the backend code afresh: Streamlit
+    # reloads only this app's folder when GitHub changes arrive, so without this a fixed backend would stay unused
+    # until the whole app is rebooted.
+    for module in [m for m in sys.modules if m == 'app' or m.startswith('app.')]:
+        del sys.modules[module]
+    if str(BACKEND_DIR) not in sys.path:
+        sys.path.insert(0, str(BACKEND_DIR))
     import uvicorn
     from app.main import app  # production checks run on import
 
@@ -71,6 +86,7 @@ def _start() -> str:
             raise RuntimeError('The MedSecure Sentinel backend stopped during start-up; see the app logs.')
         try:
             if requests.get(url + '/health', timeout=2).ok:
+                os.environ['MEDSECURE_EMBEDDED_URL'] = url
                 return url
         except requests.RequestException:
             pass
