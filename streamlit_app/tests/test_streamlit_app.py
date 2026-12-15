@@ -153,6 +153,32 @@ def test_communication_dataset_analysis_and_simulation(tokens, backend):
     assert data and all(not e['simulated'] and e['evidence']['source'] == 'dataset' for e in data)
 
 
+# --- Behavioural AI and risk assessment ------------------------------------------------------------
+
+def test_behavioural_ai_classifies_synthetic_telemetry_and_records_simulation(tokens, backend):
+    at = _select(page('behaviour', tokens['admin']), 'behaviour_device', SERVER)
+    ok(at.button[0].click().run())  # the form's submit button, with the baseline defaults
+    assert at.metric[0].value == 'Normal'
+    for field, value in {'packet_rate': 130.0, 'response_ms': 190.0, 'cpu_pct': 92.0, 'memory_pct': 93.0, 'failed_requests': 9.0}.items():
+        at.number_input(key=f'beh_{field}').set_value(value)
+    ok(at.button[0].click().run())
+    assert at.metric[0].value == 'Anomalous'
+    assert 'Simulation' in texts(at)
+    assert 'cpu_pct' in set(at.dataframe[0].value['feature'])
+    events = requests.get(backend['url'] + '/api/v1/events', headers={'Authorization': f"Bearer {tokens['admin']['access_token']}"}, timeout=30).json()['items']
+    assert any(e['device_id'] == SERVER and e['category'] == 'Behavioral AI' and e['severity'] == 'High' for e in events)
+    ok(button(at, 'Run benchmark').click().run())
+    assert 'Synthetic benchmark' in texts(at)
+
+
+def test_risk_assessment_uses_the_backend_risk_engine(tokens):
+    at = _select(page('incidents', tokens['admin']), 'risk_device', SERVER)
+    ok(button(at, 'Recalculate risk').click().run())
+    layers = at.dataframe[0].value
+    assert 'behavior' in set(layers['layer'])  # evidence from the Behavioural AI test above
+    assert 'Risk engine' in texts(at)
+
+
 # --- Network Traffic AI ------------------------------------------------------------------------------
 
 def test_network_ai_device_predictions_use_held_out_records(tokens):

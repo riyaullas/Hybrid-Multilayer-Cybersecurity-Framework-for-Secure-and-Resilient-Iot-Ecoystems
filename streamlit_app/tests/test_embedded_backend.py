@@ -1,0 +1,44 @@
+"""Free Streamlit Community Cloud mode: with no BACKEND_URL, the app starts the unchanged backend in-process."""
+import json
+import os
+import secrets
+import subprocess
+import sys
+
+import pytest
+
+from conftest import APP_DIR
+
+pytest.importorskip('fastapi', reason='backend packages are not installed in this environment (see requirements.txt)')
+
+SCRIPT = r'''
+import json, sys
+from streamlit.testing.v1 import AppTest
+app = sys.argv[1]
+at = AppTest.from_file(app, default_timeout=300).run()
+assert not at.exception, [e.value for e in at.exception]
+status = [c.value for c in at.caption if 'Backend' in c.value]
+at.text_input[0].input(sys.argv[2]); at.text_input[1].input(sys.argv[3])
+next(b for b in at.button if b.label == 'Sign in').click().run()
+assert not at.exception, [e.value for e in at.exception]
+import api, os, requests
+url = os.environ['BACKEND_URL']
+print(json.dumps({'status': status, 'signed_in': 'token' in at.session_state, 'user': at.session_state['user'] if 'token' in at.session_state else None,
+                  'url': url, 'signup': requests.post(url + '/api/v1/auth/register', json={'username': 'x_user', 'password': 'x-password-123'}, timeout=30).status_code,
+                  'mode': os.environ['DEPLOYMENT_MODE'], 'db': os.environ['DATABASE_URL'], 'proxy_key_set': bool(os.environ.get('FRONTEND_PROXY_KEY'))}))
+'''
+
+
+def test_app_starts_the_backend_itself_without_a_backend_url(tmp_path):
+    password = secrets.token_urlsafe(18)
+    env = {k: v for k, v in os.environ.items() if k not in ('BACKEND_URL', 'JWT_SECRET', 'FRONTEND_PROXY_KEY', 'DATABASE_URL', 'DEVICE_KEY_DIR', 'DEPLOYMENT_MODE')}
+    env.update({'MEDSECURE_DATA_DIR': str(tmp_path / 'data'), 'BOOTSTRAP_ADMIN_USERNAME': 'cloud_admin', 'BOOTSTRAP_ADMIN_PASSWORD': password})
+    r = subprocess.run([sys.executable, '-c', SCRIPT, str(APP_DIR / 'streamlit_app.py'), 'cloud_admin', password],
+                       cwd=tmp_path, env=env, capture_output=True, text=True, timeout=600)
+    assert r.returncode == 0, r.stderr[-3000:]
+    out = json.loads(r.stdout.strip().splitlines()[-1])
+    assert out['status'] == ['🟢 Backend: Online']
+    assert out['signed_in'] and out['user'] == {'username': 'cloud_admin', 'role': 'administrator'}
+    assert out['url'].startswith('http://127.0.0.1:')  # never a public address
+    assert out['mode'] == 'production' and out['signup'] == 403  # production protections stay on
+    assert (tmp_path / 'data' / 'medsecure.db').exists() and out['proxy_key_set']

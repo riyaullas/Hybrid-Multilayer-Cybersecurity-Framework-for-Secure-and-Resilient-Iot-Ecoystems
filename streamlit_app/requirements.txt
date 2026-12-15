@@ -1,4 +1,24 @@
-# Streamlit frontend only: no models, datasets or backend packages are needed here.
+# Streamlit frontend
 streamlit==1.68.0
 requests==2.34.2
 pandas==3.1.2
+
+# The unchanged FastAPI backend, which this app starts in-process when no BACKEND_URL is configured
+# (free Streamlit Community Cloud). Same versions as backend/requirements.txt and Dockerfile.backend.
+fastapi==0.128.2
+uvicorn==0.48.0
+SQLAlchemy==2.0.50
+pydantic==2.13.4
+cryptography==46.0.4
+scikit-learn==1.8.0
+numpy==2.5.4
+scipy==1.18.1
+joblib==1.6.0
+python-multipart>=0.0.20
+Pillow==13.0.0
+# CPU-only PyTorch on Linux (Streamlit Community Cloud): about 200 MB instead of several GB of CUDA libraries.
+torch @ https://download.pytorch.org/whl/cpu/torch-2.14.1%2Bcpu-cp311-cp311-manylinux_2_28_x86_64.whl ; sys_platform == "linux" and platform_machine == "x86_64" and python_version == "3.11"
+torch @ https://download.pytorch.org/whl/cpu/torch-2.14.1%2Bcpu-cp312-cp312-manylinux_2_28_x86_64.whl ; sys_platform == "linux" and platform_machine == "x86_64" and python_version == "3.12"
+torch @ https://download.pytorch.org/whl/cpu/torch-2.14.1%2Bcpu-cp313-cp313-manylinux_2_28_x86_64.whl ; sys_platform == "linux" and platform_machine == "x86_64" and python_version == "3.13"
+torch @ https://download.pytorch.org/whl/cpu/torch-2.14.1%2Bcpu-cp314-cp314-manylinux_2_28_x86_64.whl ; sys_platform == "linux" and platform_machine == "x86_64" and python_version == "3.14"
+torch==2.14.1 ; sys_platform != "linux" or platform_machine != "x86_64"

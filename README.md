@@ -191,7 +191,8 @@ JWT_SECRET=<long-random-secret> docker compose up --build
 ### Hosted demonstration (Streamlit)
 
 A separate Streamlit frontend (`streamlit_app/`) presents the core modules through the same backend API, for a hosted demonstration.
-The backend is deployed on Railway or Render from `Dockerfile.backend` with a persistent volume. The frontend runs on Streamlit Community Cloud.
+On free Streamlit Community Cloud the app starts the unchanged backend inside itself (data resets when the app restarts).
+For persistent data, the backend is deployed separately on Railway or Render from `Dockerfile.backend` with a persistent volume.
 Public sign-up is closed there, and the first administrator is created from deployment secrets.
 See the [deployment guide](docs/deployment.md) for the architecture, environment variables and step-by-step instructions.
 

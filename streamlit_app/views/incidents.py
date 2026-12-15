@@ -55,12 +55,43 @@ def audit() -> None:
     st.caption('Latest 500 audit entries. Stored in the application database; not cryptographically tamper-proof.')
 
 
+def risk_assessment() -> None:
+    ui.note('The backend risk engine combines the latest evidence from each security layer (authentication, behaviour, '
+            'communication, credentials, firmware) using the configured weights. It is a research score, not a calibrated '
+            'probability of compromise.')
+    device = ui.pick_device('risk_device')
+    if not device:
+        return
+    if st.button('Recalculate risk', type='primary'):
+        st.session_state['risk_result'] = ui.call(api.post, f"/risk/{device['device_id']}/recalculate")
+    res = st.session_state.get('risk_result')
+    if not res or res['device_id'] != device['device_id']:
+        return
+    m = st.columns(4)
+    m[0].metric('Risk score', res['risk_score'])
+    m[1].metric('Trust score', res['trust_score'])
+    m[2].metric('Risk category', res['risk_category'])
+    m[3].metric('Layer coverage', f"{res['coverage_pct']}%")
+    st.markdown(ui.source_badge('risk engine'), unsafe_allow_html=True)
+    rows = []
+    for layer, score in res['layer_scores'].items():
+        latest = (res['layer_evidence'].get(layer) or [{}])[0]
+        rows.append({'layer': layer, 'score': score, 'latest_evidence': latest.get('title', '—'),
+                     'severity': latest.get('severity', '—'), 'source': latest.get('source', '—')})
+    ui.table(rows)
+    if res.get('unevaluated_layers'):
+        st.caption('Layers without evidence yet: ' + ', '.join(map(str, res['unevaluated_layers'])) + '.')
+    st.caption(res.get('note', ''))
+
+
 def render() -> None:
-    ui.page_header('Incidents & Audit', 'Incident response workflow, the security event log and the audit trail.')
-    tabs = st.tabs(['Incidents', 'Event log', 'Audit trail'])
+    ui.page_header('Risk, Incidents & Audit', 'Risk assessment, incident response, the security event log and the audit trail.')
+    tabs = st.tabs(['Risk assessment', 'Incidents', 'Event log', 'Audit trail'])
     with tabs[0]:
-        incidents()
+        risk_assessment()
     with tabs[1]:
-        events()
+        incidents()
     with tabs[2]:
+        events()
+    with tabs[3]:
         audit()

@@ -1,0 +1,85 @@
+"""Run the unchanged MedSecure Sentinel FastAPI backend inside this Streamlit app.
+
+Used on free Streamlit Community Cloud, where there is no separate backend host. When BACKEND_URL is configured
+(env or Streamlit secrets), nothing here runs and the app talks to that backend instead.
+
+The backend starts in production mode on 127.0.0.1 only, so its API is never reachable from the internet.
+Its database and device keys live in a temporary folder: Community Cloud storage is not persistent, so they are
+reset whenever the app restarts or wakes from sleep. The administrator is recreated from the secrets each time.
+"""
+import os
+import secrets
+import socket
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+import requests
+import streamlit as st
+
+BACKEND_DIR = Path(__file__).resolve().parents[1] / 'backend'
+START_TIMEOUT_SECONDS = 300
+
+
+def _setting(name: str) -> str:
+    value = os.getenv(name, '')
+    if not value:
+        try:
+            value = st.secrets.get(name, '')
+        except Exception:  # no secrets.toml present
+            value = ''
+    return str(value)
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(('127.0.0.1', 0))
+        return s.getsockname()[1]
+
+
+@st.cache_resource(show_spinner='Starting MedSecure Sentinel (the first start loads the models and can take a minute)…')
+def _start() -> str:
+    data = Path(os.getenv('MEDSECURE_DATA_DIR') or Path(tempfile.gettempdir()) / 'medsecure_sentinel')
+    (data / 'device_keys').mkdir(parents=True, exist_ok=True)
+    os.environ.update({
+        'DEPLOYMENT_MODE': 'production',
+        'DATABASE_URL': f"sqlite:///{(data / 'medsecure.db').as_posix()}",
+        'DEVICE_KEY_DIR': str(data / 'device_keys'),
+        # A per-process random secret is enough here: the database is reset on restart anyway.
+        'JWT_SECRET': _setting('JWT_SECRET') or secrets.token_urlsafe(48),
+        # Lets the backend's per-connection login limits see each end user instead of this server.
+        'FRONTEND_PROXY_KEY': secrets.token_urlsafe(48),
+    })
+    for name in ('BOOTSTRAP_ADMIN_USERNAME', 'BOOTSTRAP_ADMIN_PASSWORD'):
+        if _setting(name):
+            os.environ[name] = _setting(name)
+
+    sys.path.insert(0, str(BACKEND_DIR))
+    import uvicorn
+    from app.main import app  # production checks run on import
+
+    port = _free_port()
+    server = uvicorn.Server(uvicorn.Config(app, host='127.0.0.1', port=port, workers=1, log_level='warning'))
+    thread = threading.Thread(target=server.run, name='medsecure-backend', daemon=True)
+    thread.start()
+    url = f'http://127.0.0.1:{port}'
+    deadline = time.monotonic() + START_TIMEOUT_SECONDS
+    while time.monotonic() < deadline:
+        if not thread.is_alive():
+            raise RuntimeError('The MedSecure Sentinel backend stopped during start-up; see the app logs.')
+        try:
+            if requests.get(url + '/health', timeout=2).ok:
+                return url
+        except requests.RequestException:
+            pass
+        time.sleep(0.5)
+    raise RuntimeError('The MedSecure Sentinel backend did not start in time; see the app logs.')
+
+
+def ensure_backend() -> None:
+    """Start the in-process backend unless an external BACKEND_URL is configured."""
+    if _setting('BACKEND_URL'):
+        return
+    os.environ['BACKEND_URL'] = _start()

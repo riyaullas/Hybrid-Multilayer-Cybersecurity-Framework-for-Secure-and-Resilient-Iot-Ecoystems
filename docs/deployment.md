@@ -1,5 +1,32 @@
 # Deploying the Streamlit demonstration
 
+## Quick start: free, Streamlit Community Cloud only
+
+The app can run entirely on free Streamlit Community Cloud. When no `BACKEND_URL` is configured, `streamlit_app/embedded_backend.py`
+starts the unchanged FastAPI backend inside the Streamlit app, in production mode, on `127.0.0.1` only (the API is not public).
+
+1. Sign in at share.streamlit.io with GitHub → **Create app → Deploy a public app from GitHub**.
+2. Repository: this repository · Branch: `main` · Main file path: **`streamlit_app/streamlit_app.py`**.
+3. **Advanced settings**: Python **3.13** (3.11–3.14 are supported). **Secrets**:
+   ```toml
+   BOOTSTRAP_ADMIN_USERNAME = "<your admin name>"
+   BOOTSTRAP_ADMIN_PASSWORD = "<a strong password of 12+ characters>"
+   ```
+   Optionally add `JWT_SECRET` (otherwise a random one is generated each time the app starts). Do not set `BACKEND_URL`.
+4. **Deploy**. The first build installs CPU-only PyTorch and takes several minutes. The first page load starts the backend and loads the
+   models (up to a minute or two).
+5. Sign in as the administrator, register the two dataset devices (Device Inventory → Register device) and create accounts as needed.
+
+**Limitations of the free mode**
+- Community Cloud storage is not persistent. When the app restarts, is redeployed or wakes from sleep (after a period without visitors),
+  the database and device keys start empty again. The administrator is recreated from the secrets; devices, extra accounts, incidents and
+  audit entries must be recreated. Re-register the two devices before a demonstration.
+- PyTorch and the models need roughly 1–1.5 GB of memory, within Community Cloud's limits but close to them. If the app is stopped for
+  exceeding resources, use the two-service setup below.
+- `BOOTSTRAP_ADMIN_PASSWORD` must stay in the secrets so the administrator can be recreated. Streamlit secrets are private to the app owner.
+
+The rest of this guide describes the two-service setup with a persistent backend (Railway or Render), which keeps data across restarts.
+
 This guide publishes MedSecure Sentinel as two hosted services:
 
 ```
@@ -190,8 +217,6 @@ Streamlit's `AppTest`. Set `MEDSECURE_BACKEND_DIR` to run them against another c
   - Someone with many connections (at least 4 at the defaults) can still lock an account by deliberately failing 20 times.
   - Users behind one shared address (a campus network) share the 20-failure connection limit.
   - The per-connection counters reset when the backend restarts.
-- **Infrastructure details**: the Streamlit app shows only *Backend: Online / Offline*; the backend address and connection errors
-  are never displayed.
 - **Infrastructure details**: the Streamlit app shows only *Backend: Online / Offline*; the backend address and connection errors
   are never displayed.
 - **Single instance**: the backend uses SQLite and in-process caches, so run exactly one replica and one worker.

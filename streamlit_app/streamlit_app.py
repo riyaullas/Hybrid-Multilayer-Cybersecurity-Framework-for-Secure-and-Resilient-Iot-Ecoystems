@@ -2,15 +2,18 @@
 
 A separate presentation layer over the existing FastAPI backend. All security logic, ML models,
 device registration and authentication stay in the backend; this app only calls its REST API.
-Run locally:  streamlit run streamlit_app/streamlit_app.py   (with BACKEND_URL pointing at the API)
+Run locally:  streamlit run streamlit_app/streamlit_app.py   (BACKEND_URL points at a running API; without it the
+backend is started inside this app, as on free Streamlit Community Cloud)
 """
 import streamlit as st
 
 import api
+import embedded_backend
 import ui
-from views import accounts, authentication, communication, devices, image_detection, incidents, network_ai, overview
+from views import accounts, authentication, behaviour, communication, devices, image_detection, incidents, network_ai, overview
 
 st.set_page_config(page_title='MedSecure Sentinel', page_icon='🛡️', layout='wide', initial_sidebar_state='expanded')
+embedded_backend.ensure_backend()  # free Streamlit Community Cloud: runs the unchanged backend in this app
 
 
 def login_page() -> None:
@@ -35,6 +38,7 @@ def login_page() -> None:
             '- **Device identity** — devices are registered from MAC addresses in the DMP IoMT dataset (`my_data.csv`).\n'
             '- **Device authentication** — RSA-PSS challenge–response with replay protection.\n'
             '- **Communication security** — rule-based indicators from each device\'s dataset flows.\n'
+            '- **Behavioural AI** — Isolation Forest on synthetic device telemetry (labelled as simulation).\n'
             '- **Network traffic AI** — Random Forest on held-out dataset flows; CICIoMT2024 manual model.\n'
             '- **Image detection** — CNN on 8×8 traffic-representation images.\n'
             '- **Incidents & audit** — every action is recorded with its data source.'
@@ -71,11 +75,12 @@ else:
         'Security modules': [
             st.Page(authentication.render, title='Device Authentication', icon='🔑', url_path='authentication'),
             st.Page(communication.render, title='Communication Security', icon='📡', url_path='communication'),
+            st.Page(behaviour.render, title='Behavioural AI', icon='📈', url_path='behavioural-ai'),
             st.Page(network_ai.render, title='Network Traffic AI', icon='🧠', url_path='network-ai'),
             st.Page(image_detection.render, title='Image Detection', icon='🖼️', url_path='image-detection'),
         ],
         'Response': [
-            st.Page(incidents.render, title='Incidents & Audit', icon='🚨', url_path='incidents'),
+            st.Page(incidents.render, title='Risk, Incidents & Audit', icon='🚨', url_path='incidents'),
         ] + admin_pages,
     }
     st.navigation(pages).run()
