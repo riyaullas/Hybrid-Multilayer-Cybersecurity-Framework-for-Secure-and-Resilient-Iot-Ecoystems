@@ -76,7 +76,18 @@ def create_incident(db, title, category, severity, device_id, description, evide
 # Public read-only demonstration (PUBLIC_DEMO=true): visitors use the 'viewer' role, which may only read.
 VIEWER_ROLE='viewer'; PUBLIC_VIEWER_USERNAME='public_viewer'
 VIEWER_ALLOWED_WRITES={('POST','/api/v1/analysis/behavior/evaluate')}  # synthetic benchmark: computes only, stores nothing
-VIEWER_DENIED_READS=('/api/v1/research/dataset-predict/',)  # a GET that records an audit entry
+# Demonstrations a visitor may run as a *preview*: the real endpoint code runs and returns its real result, but the request's
+# database session never commits (commit becomes flush) and is rolled back when the request ends, so nothing is saved.
+# None of these endpoints writes outside the database. Every other change (devices, accounts, incidents, settings) stays refused.
+VIEWER_PREVIEW_ROUTES=[(m,re.compile(p)) for m,p in [
+    ('POST',r'/api/v1/simulations/[a-z-]+'), ('POST',r'/api/v1/analysis/behavior'), ('POST',r'/api/v1/analysis/network-traffic'),
+    ('POST',r'/api/v1/image-detection/predict'), ('POST',r'/api/v1/devices/[^/]+/traffic-prediction'),
+    ('POST',r'/api/v1/devices/[^/]+/communication-analysis'), ('POST',r'/api/v1/risk/[^/]+/recalculate'),
+    ('POST',r'/api/v1/authentication/[^/]+/demonstration'), ('GET',r'/api/v1/research/dataset-predict/\d+')]]
+PREVIEW_HEADER='X-MedSecure-Preview'
+def _start_preview(db, request):
+    db.commit=db.flush  # this request's session only: changes stay in an uncommitted transaction
+    db.info['preview']=True; request.state.preview=True
 def public_demo(): return os.getenv('PUBLIC_DEMO','').strip().lower() in ('1','true','yes')
 def current_user(authorization: str|None=Header(default=None), db:Session=Depends(get_db), request:Request=None):
     if not authorization or not authorization.lower().startswith('bearer '): raise HTTPException(401,'Authentication required')
@@ -88,7 +99,9 @@ def current_user(authorization: str|None=Header(default=None), db:Session=Depend
         # Enforced here, for every endpoint, so a frontend bug cannot let a public visitor change anything.
         path=request.url.path if request else ''
         if not public_demo(): raise HTTPException(401,'User not available')
-        if request is None or (request.method!='GET' and (request.method,path) not in VIEWER_ALLOWED_WRITES) or path.startswith(VIEWER_DENIED_READS):
+        if request is None: raise HTTPException(403,'The public demonstration is read-only')
+        if any(request.method==m and p.fullmatch(path) for m,p in VIEWER_PREVIEW_ROUTES): _start_preview(db,request)
+        elif request.method!='GET' and (request.method,path) not in VIEWER_ALLOWED_WRITES:
             raise HTTPException(403,'The public demonstration is read-only')
     return user
 def admin_user(user:User=Depends(current_user)):
@@ -437,6 +450,11 @@ def login(body:LoginIn, request:Request, db:Session=Depends(get_db),
     throttle.record_success(source,body.username)
     u.failed_logins=0; u.locked_until=None; token=create_token(u.username,u.role,int(os.getenv('JWT_MINUTES','60'))); audit(db,u.username,'auth.login',u.username,metadata={'source':source}); db.commit()
     return {'access_token':token,'token_type':'bearer','expires_in':int(os.getenv('JWT_MINUTES','60'))*60,'user':{'username':u.username,'role':u.role}}
+@app.middleware('http')
+async def _mark_preview_responses(request:Request, call_next):
+    response=await call_next(request)
+    if getattr(request.state,'preview',False): response.headers[PREVIEW_HEADER]='not-saved'
+    return response
 @app.post('/api/v1/auth/public-viewer')
 def public_viewer_token(db:Session=Depends(get_db)):
     """Read-only access token for the public demonstration. Exists only when PUBLIC_DEMO is enabled."""
@@ -629,6 +647,23 @@ def check_credential_misuse(db, d):
         event(db,d.device_id,'Credential misuse','High','Repeated device authentication failures','Signature rejections reached the configured threshold.',ev,simulated=False)
         create_incident(db,'Repeated device authentication failures','Credential misuse','High',d.device_id,'Authentication failures for this device reached the configured threshold.',ev)
 
+class AuthDemoIn(BaseModel): mode:str='valid'
+@app.post('/api/v1/authentication/{device_id}/demonstration')
+def authentication_demonstration(device_id:str, body:AuthDemoIn, db:Session=Depends(get_db), user:User=Depends(current_user)):
+    """The complete challenge-response in one request, using the existing steps unchanged: issue a challenge, sign it with
+    the device's server-side key (development simulation of the device), verify it. 'tampered' alters one character of the
+    signature before verification; 'replay' verifies the same signed challenge a second time. For public visitors this runs
+    as a preview (nothing is saved), which is why it is one request: a separate challenge would not survive to the next."""
+    if body.mode not in ('valid','tampered','replay'): raise HTTPException(422,'mode must be valid, tampered or replay')
+    issued=challenge(device_id,db,user); signature=simulate_sign(device_id,issued['nonce'],db,user)['signature']
+    if body.mode=='tampered':
+        i=len(signature)//2; signature=signature[:i]+('A' if signature[i]!='A' else 'B')+signature[i+1:]
+    result={'mode':body.mode,'challenge':issued,'signature':signature,
+            'verification':verify_auth(device_id,VerifyIn(signature=signature),issued['nonce'],db,user)}
+    if body.mode=='replay':
+        try: verify_auth(device_id,VerifyIn(signature=signature),issued['nonce'],db,user); result['replay']={'status_code':200,'detail':'accepted'}
+        except HTTPException as e: result['replay']={'status_code':e.status_code,'detail':e.detail}
+    return result
 @app.post('/api/v1/analysis/behavior')
 def behavior(body:InferIn, db:Session=Depends(get_db), user:User=Depends(current_user)):
     try: result=infer(body.sample)

@@ -11,4 +11,6 @@ class Base(DeclarativeBase): pass
 def get_db():
     db = SessionLocal()
     try: yield db
-    finally: db.close()
+    finally:
+        if db.info.get('preview'): db.rollback()  # public-demonstration preview: discard everything this request did
+        db.close()
