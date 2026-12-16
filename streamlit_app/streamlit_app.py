@@ -10,7 +10,8 @@ import streamlit as st
 import api
 import embedded_backend
 import ui
-from views import accounts, authentication, behaviour, communication, devices, image_detection, incidents, network_ai, overview
+from views import (accounts, authentication, behaviour, communication, devices, image_detection, incidents, network_ai, overview,
+                   project, research, scenarios, traffic_analysis)
 
 st.set_page_config(page_title='MedSecure Sentinel', page_icon=':material/shield:', layout='wide', initial_sidebar_state='expanded')
 embedded_backend.ensure_backend()  # free Streamlit Community Cloud: runs the unchanged backend in this app
@@ -60,12 +61,21 @@ PAGES = [
     (authentication.render, 'Device Authentication', ':material/fingerprint:', 'authentication'),
     (behaviour.render, 'Behavioral AI Lab', ':material/monitor_heart:', 'behavioral-ai'),
     (communication.render, 'Communication Security', ':material/cell_tower:', 'communication'),
-    (network_ai.render_dataset, 'Network Traffic Analysis', ':material/wifi:', 'network-traffic'),
+    (traffic_analysis.render, 'Network Traffic Analysis', ':material/wifi:', 'network-traffic'),
     (network_ai.render_model, 'Network Traffic AI', ':material/neurology:', 'network-ai'),
     (image_detection.render, 'Image-Based Detection', ':material/image:', 'image-detection'),
+    (scenarios.render_credentials, 'Credential Monitoring', ':material/key:', 'credentials'),
+    (scenarios.render_firmware, 'Firmware Integrity', ':material/verified:', 'firmware'),
     (incidents.render_risk, 'Trust & Risk Engine', ':material/speed:', 'risk'),
     (incidents.render_incidents, 'Security Incidents', ':material/e911_emergency:', 'incidents'),
+    (project.render_topology, 'Network Topology', ':material/hub:', 'topology'),
+    (scenarios.render_demo_lab, 'Guided Demo Lab', ':material/science:', 'demo-lab'),
+    (scenarios.render_simulation_table, 'Simulation Table', ':material/table_chart:', 'simulation-table'),
+    (research.render_research, 'Research Evaluation', ':material/query_stats:', 'research'),
+    (research.render_comparison, 'Model Comparison', ':material/compare:', 'model-comparison'),
     (incidents.render_audit, 'Audit Logs', ':material/receipt_long:', 'audit'),
+    (project.render_settings, 'Settings', ':material/settings:', 'settings'),
+    (project.render_about, 'About Project', ':material/info:', 'about'),
 ]
 
 
@@ -98,6 +108,8 @@ else:
     pages = [st.Page(fn, title=title, icon=ic, url_path=path, default=(path == 'overview')) for fn, title, ic, path in PAGES]
     if ui.is_admin():
         pages.append(st.Page(accounts.render, title='User Accounts', icon=':material/group:', url_path='accounts'))
+    ui.PAGE_REGISTRY.clear()
+    ui.PAGE_REGISTRY.update({p.url_path: p for p in pages})
     current = st.navigation(pages, position='hidden')
     sidebar(pages)
     current.run()

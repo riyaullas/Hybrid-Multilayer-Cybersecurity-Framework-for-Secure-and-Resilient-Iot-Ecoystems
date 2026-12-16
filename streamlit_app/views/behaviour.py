@@ -16,17 +16,24 @@ LABELS = {'packet_rate': 'Packet rate (packets/s)', 'response_ms': 'Response tim
 
 def inference() -> None:
     st.subheader('Analyse device telemetry')
+    presets = {'Normal baseline': BASELINE,
+               'Abnormal (the Guided Demo Lab scenario C values)': {'packet_rate': 130.0, 'response_ms': 190.0, 'cpu_pct': 92.0,
+                   'memory_pct': 93.0, 'failed_requests': 9.0, 'connection_frequency': 14.0, 'bytes_sent': 95000.0,
+                   'session_seconds': 40.0, 'reconnections': 6.0, 'error_frequency': 8.0}}
+    cols = st.columns(len(presets))
+    for col, (name, values) in zip(cols, presets.items()):
+        if col.button(f'Load: {name}', key=f'beh_preset_{name}', width='stretch'):
+            for f, v in values.items():
+                st.session_state[f'beh_{f}'] = v
     ui.note('The DMP IoMT dataset has no CPU, memory or session fields, so this model works in a <b>synthetic telemetry</b> '
             'feature space. Values are entered by you; defaults are the centre of the model\'s synthetic normal baseline. '
             'Results are recorded as <b>simulation</b> evidence.')
-    if ui.read_only():
-        ui.public_notice('Running the model on entered telemetry')
-        return
     device = ui.pick_device('behaviour_device', help='The result is recorded against this device and updates its risk score.')
     with st.form('behaviour'):
         cols = st.columns(5)
-        sample = {f: cols[i % 5].number_input(LABELS[f], min_value=0.0, value=v, key=f'beh_{f}')
-                  for i, (f, v) in enumerate(BASELINE.items())}
+        for f, v in BASELINE.items():
+            st.session_state.setdefault(f'beh_{f}', v)
+        sample = {f: cols[i % 5].number_input(LABELS[f], min_value=0.0, key=f'beh_{f}') for i, f in enumerate(BASELINE)}
         submitted = st.form_submit_button('Run Isolation Forest', type='primary')
     if submitted:
         body = {'sample': sample, **({'device_id': device['device_id']} if device else {})}
@@ -47,6 +54,7 @@ def inference() -> None:
     else:
         st.caption('No feature is more than 2.5 standard deviations from the baseline.')
     st.caption(f"Model: {res['model']}")
+    ui.preview_note()
 
 
 def benchmark() -> None:

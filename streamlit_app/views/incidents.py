@@ -16,7 +16,17 @@ def incidents() -> None:
     ui.table([{'id': i['id'], 'created': ui.fmt_time(i['created_at']), 'severity': i['severity'], 'category': i['category'],
                'device_id': i['device_id'], 'title': i['title'], 'status': i['status'], 'assigned_to': i['assigned_to'],
                'source': (i.get('evidence') or {}).get('source') or ''} for i in items])
-    if not items or ui.read_only():
+    if not items:
+        return
+    if ui.read_only():
+        by_id = {f"#{i['id']} · {i['title']} ({i['status']})": i for i in items}
+        inc = by_id[st.selectbox('Incident', list(by_id), key='inc_view')]
+        ui.html_table([{'k': k, 'v': v} for k, v in (('Severity', inc['severity']), ('Category', inc['category']),
+                                                     ('Device', inc['device_id']), ('Status', inc['status']),
+                                                     ('Description', inc.get('description')))], [('k', 'Field'), ('v', 'Value')])
+        with st.expander('Evidence'):
+            st.json(inc['evidence'] or {}, expanded=True)
+        ui.public_notice('Changing an incident\'s status')
         return
     st.markdown('**Update an incident**')
     by_id = {f"#{i['id']} · {i['title']} ({i['status']})": i for i in items}
@@ -67,20 +77,19 @@ def risk_assessment() -> None:
     device = ui.pick_device('risk_device')
     if not device:
         return
-    if ui.read_only():  # the stored result of the latest calculation
-        e = ui.latest_event(device['device_id'], 'Risk assessment', require='scores')
-        st.session_state['risk_result'] = None if not e else {
-            'device_id': device['device_id'], 'risk_score': device['risk_score'], 'trust_score': device['trust_score'],
-            'risk_category': device['risk_category'], 'coverage_pct': e['evidence']['coverage_pct'], 'layer_scores': e['evidence']['scores'],
-            'layer_evidence': {}, 'unevaluated_layers': e['evidence'].get('unevaluated', []),
-            'note': f"Latest recorded calculation ({ui.fmt_time(e['created_at'])}). Recalculating is not available in the public read-only demonstration."}
-        if not e:
-            st.info('No risk calculation has been recorded for this device yet.')
-    elif st.button('Recalculate risk', type='primary'):
+    if st.button('Recalculate risk', type='primary'):
         st.session_state['risk_result'] = ui.call(api.post, f"/risk/{device['device_id']}/recalculate")
     res = st.session_state.get('risk_result')
-    if not res or res['device_id'] != device['device_id']:
-        return
+    fresh = bool(res and res['device_id'] == device['device_id'])
+    if not fresh:  # until recalculated: the stored result of the latest calculation
+        e = ui.latest_event(device['device_id'], 'Risk assessment', require='scores')
+        if not e:
+            st.info('No risk calculation has been recorded for this device yet.')
+            return
+        res = {'device_id': device['device_id'], 'risk_score': device['risk_score'], 'trust_score': device['trust_score'],
+               'risk_category': device['risk_category'], 'coverage_pct': e['evidence']['coverage_pct'], 'layer_scores': e['evidence']['scores'],
+               'layer_evidence': {}, 'unevaluated_layers': e['evidence'].get('unevaluated', []),
+               'note': f"Latest recorded calculation ({ui.fmt_time(e['created_at'])})."}
     m = st.columns(4)
     m[0].metric('Risk score', res['risk_score'])
     m[1].metric('Trust score', res['trust_score'])
@@ -96,6 +105,12 @@ def risk_assessment() -> None:
     if res.get('unevaluated_layers'):
         st.caption('Layers without evidence yet: ' + ', '.join(map(str, res['unevaluated_layers'])) + '.')
     st.caption(res.get('note', ''))
+    if fresh:
+        ui.preview_note()
+    weights = (ui.call(api.get, '/settings', quiet=True) or {}).get('risk_weights') or {}
+    if weights:
+        with st.expander('Configured layer weights'):
+            ui.html_table([{'layer': k, 'weight': f'{v}%'} for k, v in weights.items()], [('layer', 'Security layer'), ('weight', 'Weight')])
 
 
 def render_risk() -> None:

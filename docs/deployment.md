@@ -29,20 +29,27 @@ starts the unchanged FastAPI backend inside the Streamlit app, in production mod
 ### Public read-only demonstration (`PUBLIC_DEMO = true`)
 
 Visitors open the Overview directly, without signing in, and can browse every section from the sidebar (the same sections, in the same
-order, as the React dashboard). The top bar shows **READ-ONLY DEMO** and **Public visitor**. Nothing they do can change data:
-- Each browser session gets a token for the backend's **viewer** role. The backend itself refuses every viewer request except reads
-  (and the synthetic Behavioural AI benchmark, which stores nothing), so the restriction does not depend on the Streamlit pages.
-- Actions that would change records are replaced by a 🔒 notice: device registration, the authentication challenge (it uses device
-  private keys), communication / traffic / behavioural / manual-flow / image analyses, simulations, incident updates, risk
-  recalculation and account management.
+order, as the React dashboard: all 20 of its sections). The top bar shows **READ-ONLY DEMO** and **Public visitor**. Nothing they
+do can change saved data:
+- Each browser session gets a token for the backend's **viewer** role. The restriction is enforced by the backend, not by the pages.
+- **Demonstrations run as previews.** Visitors can run the analyses and simulations: the authentication demonstration (valid,
+  tampered and replayed signatures), communication analysis, held-out traffic predictions, manual-flow classification with the Random
+  Forest and the RFE + MLP, CNN image classification, Isolation Forest inference, risk recalculation and the eight Guided Demo Lab
+  scenarios. For these requests the backend runs its real code and models in a database transaction that is always rolled back,
+  marks the response `X-MedSecure-Preview: not-saved`, and the page labels the result **Preview: not saved**. No event, incident,
+  audit entry, challenge or risk change is kept.
+- Every other change is refused with 403 (device registration, the separate challenge / sign / verify steps, incident updates,
+  settings, seeding and account management). Those buttons are replaced by a 🔒 notice.
 - Results come from what the application has recorded. At every start-up the backend registers the two legitimate dataset devices
   (`84:3a:4b:0f:5b:94`, `b8:ca:3a:cf:0b:87`) and runs only the **dataset-derived** analyses (communication indicators and held-out
   traffic predictions, which also set the risk score), recorded with actor `system`. No simulation runs automatically. Existing
   devices and results are left as they are.
 - The public audit view shows action, resource, outcome and time only: no account names, sign-in records or request details
   (such as IP addresses).
-- **Administrator sign-in** in the sidebar opens the normal sign-in page; an administrator can run every action as before, and those
+- **Administrator sign-in** in the sidebar opens the normal sign-in page; an administrator's actions are saved as before, and those
   results are then visible to visitors (until the next restart on free hosting). Signing out returns to the public view.
+- **Guided Demo Lab** starts with a demonstration walkthrough: a suggested order for presenting the whole project, with a link to
+  each page.
 - Without `PUBLIC_DEMO`, the app requires sign-in as before; the viewer token endpoint does not exist and viewer tokens are refused.
 
 ### Administrator cannot sign in after changing the secrets

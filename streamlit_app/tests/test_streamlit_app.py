@@ -157,11 +157,11 @@ def test_communication_dataset_analysis_and_simulation(tokens, backend):
 
 def test_behavioural_ai_classifies_synthetic_telemetry_and_records_simulation(tokens, backend):
     at = _select(page('behaviour', tokens['admin']), 'behaviour_device', SERVER)
-    ok(at.button[0].click().run())  # the form's submit button, with the baseline defaults
+    ok(button(at, 'Run Isolation Forest').click().run())  # the baseline defaults
     assert at.metric[0].value == 'Normal'
     for field, value in {'packet_rate': 130.0, 'response_ms': 190.0, 'cpu_pct': 92.0, 'memory_pct': 93.0, 'failed_requests': 9.0}.items():
         at.number_input(key=f'beh_{field}').set_value(value)
-    ok(at.button[0].click().run())
+    ok(button(at, 'Run Isolation Forest').click().run())
     assert at.metric[0].value == 'Anomalous'
     assert 'Simulation' in texts(at)
     assert 'cpu_pct' in set(at.dataframe[0].value['feature'])
@@ -198,7 +198,10 @@ def test_network_ai_device_predictions_use_held_out_records(tokens):
 def test_network_ai_manual_cic_model(tokens):
     at = ok(page('network_ai', tokens['analyst']))
     ok(button(at, 'Classify flow').click().run())
-    assert any('Classification:' in i.value and 'RandomForest-CICIoMT2024' in i.value for i in at.info)
+    assert any('RandomForest-CICIoMT2024' in i.value for i in at.info)
+    at.radio(key='cic_model').set_value('both')
+    ok(button(at, 'Classify flow').click().run())
+    assert {'RandomForest-CICIoMT2024', 'RFE+MLP-CICIoMT2024'} <= {m for i in at.info for m in i.value.split(' · ')}
 
 
 # --- Image detection ---------------------------------------------------------------------------------
@@ -228,7 +231,7 @@ def test_overview_reflects_activity_with_sources(tokens):
 
 def test_incident_update_and_audit_trail(tokens, backend):
     at = ok(page('incidents', tokens['admin']))
-    incidents = at.dataframe[0].value
+    incidents = next(df.value for df in at.dataframe if 'title' in df.value and 'status' in df.value)
     assert 'Device IP observed with another MAC address' in set(incidents['title'])
     status = next(s for s in at.selectbox if s.label == 'New status')
     status.select('Investigating')
