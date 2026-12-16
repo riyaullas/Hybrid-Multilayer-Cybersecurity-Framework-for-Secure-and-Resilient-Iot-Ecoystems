@@ -40,22 +40,30 @@ def _free_port() -> int:
 
 
 def code_fingerprint() -> str:
-    """Size and modification time of every backend code and model file: changes when an update to the backend arrives."""
+    """Identifies the backend code and models: changes when an update to the backend arrives, not when files are only
+    re-checked-out. Code files are hashed by content; large model files by name and size."""
+    import hashlib
+    digest = hashlib.sha256()
     app_dir = BACKEND_DIR / 'app'
-    files = sorted(p for p in app_dir.rglob('*') if p.is_file() and p.suffix in ('.py', '.joblib', '.pt', '.json', '.pkl'))
-    return str(hash(tuple((str(p.relative_to(app_dir)), p.stat().st_size, p.stat().st_mtime_ns) for p in files)))
+    for path in sorted(p for p in app_dir.rglob('*') if p.is_file() and p.suffix in ('.py', '.json', '.joblib', '.pt', '.pkl')):
+        digest.update(str(path.relative_to(app_dir)).encode())
+        digest.update(path.read_bytes() if path.suffix in ('.py', '.json') else str(path.stat().st_size).encode())
+    return digest.hexdigest()
 
 
-def _stop_running_backends() -> None:
-    """Stop backend servers started by an earlier version of the code in this process (their data stays on disk)."""
+def _stop_running_backend(url: str) -> None:
+    """Stop the embedded backend server listening at url (started by an earlier version of the code in this process).
+    Only that server: Streamlit itself may run on uvicorn in the same process. Its data stays on disk."""
     import gc
     try:
         import uvicorn
-    except ImportError:
+        port = int(url.rsplit(':', 1)[1])
+    except (ImportError, ValueError, IndexError):
         return
-    servers = [o for o in gc.get_objects() if isinstance(o, uvicorn.Server)]
-    for server in servers:
-        server.should_exit = True
+    for server in [o for o in gc.get_objects() if isinstance(o, uvicorn.Server)]:
+        config = getattr(server, 'config', None)
+        if getattr(config, 'host', None) == '127.0.0.1' and getattr(config, 'port', None) == port:
+            server.should_exit = True
     for t in threading.enumerate():
         if t.name == 'medsecure-backend':
             t.join(timeout=15)
@@ -90,7 +98,7 @@ def _start(fingerprint: str) -> str:
                 pass
         # The backend code changed after a push (Streamlit Community Cloud keeps this process running): stop the old
         # server and start the updated code on the same data, so the update takes effect without a reboot.
-        _stop_running_backends()
+        _stop_running_backend(running)
     # Import the backend code afresh: Streamlit reloads only this app's folder when GitHub changes arrive.
     for module in [m for m in sys.modules if m == 'app' or m.startswith('app.')]:
         del sys.modules[module]

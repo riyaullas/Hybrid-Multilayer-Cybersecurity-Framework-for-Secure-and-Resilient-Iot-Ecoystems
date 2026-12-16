@@ -85,6 +85,9 @@ def login(url):
     return requests.post(url + '/api/v1/auth/login', json={'username': user, 'password': password}, timeout=30).status_code
 first = run()
 same = run()  # an ordinary rerun reuses the running backend
+# Streamlit itself runs on uvicorn in the same process: stopping the old backend must leave other servers alone.
+import uvicorn
+streamlit_like = uvicorn.Server(uvicorn.Config(app=lambda scope, receive, send: None, host='0.0.0.0', port=8501))
 # A push changed the backend code while the process kept running (as on Streamlit Community Cloud).
 os.environ['MEDSECURE_EMBEDDED_CODE'] = 'code from before the push'
 st.cache_resource.clear()
@@ -94,6 +97,7 @@ try:
 except requests.RequestException:
     old_alive = False
 print(json.dumps({'first': first, 'same': same, 'second': second, 'old_alive': old_alive, 'login': login(second),
+                  'other_server_stopped': streamlit_like.should_exit,
                   'threads': sum(t.name == 'medsecure-backend' and t.is_alive() for t in threading.enumerate())}))
 '''
 
@@ -110,6 +114,7 @@ def test_backend_restarts_with_updated_code_and_keeps_its_data(tmp_path):
     assert out['same'] == out['first']  # unchanged code: the running backend is reused
     assert out['second'] != out['first'] and not out['old_alive']  # changed code: the old server stopped, a new one started
     assert out['threads'] == 1
+    assert out['other_server_stopped'] is False  # Streamlit's own server keeps running
     assert out['login'] == 200  # same database: the administrator created at the first start still signs in
 
 
@@ -140,3 +145,23 @@ def test_concurrent_visitors_load_the_app_without_errors(tmp_path):
     assert r.returncode == 0, r.stderr[-3000:]
     out = json.loads(r.stdout.strip().splitlines()[-1])
     assert out['runs'] == 16 and out['errors'] == []
+
+
+def test_fingerprint_changes_with_code_not_with_file_times(tmp_path, monkeypatch):
+    import shutil
+    sys.path.insert(0, str(APP_DIR))
+    import embedded_backend
+    app_dir = tmp_path / 'backend' / 'app'
+    (app_dir / 'network_model').mkdir(parents=True)
+    (app_dir / 'main.py').write_text('x = 1\n')
+    (app_dir / 'network_model' / 'model.joblib').write_bytes(b'0' * 64)
+    monkeypatch.setattr(embedded_backend, 'BACKEND_DIR', tmp_path / 'backend')
+    before = embedded_backend.code_fingerprint()
+    for path in app_dir.rglob('*'):
+        os.utime(path, (1, 1))  # a fresh checkout: new file times, same content
+    assert embedded_backend.code_fingerprint() == before
+    (app_dir / 'main.py').write_text('x = 2\n')  # an update to the backend code
+    changed = embedded_backend.code_fingerprint()
+    assert changed != before
+    (app_dir / 'network_model' / 'model.joblib').write_bytes(b'0' * 65)  # a new model file
+    assert embedded_backend.code_fingerprint() != changed
