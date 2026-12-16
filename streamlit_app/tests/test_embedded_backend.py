@@ -111,3 +111,32 @@ def test_backend_restarts_with_updated_code_and_keeps_its_data(tmp_path):
     assert out['second'] != out['first'] and not out['old_alive']  # changed code: the old server stopped, a new one started
     assert out['threads'] == 1
     assert out['login'] == 200  # same database: the administrator created at the first start still signs in
+
+
+CONCURRENT_SCRIPT = r'''
+import json, sys, threading
+from streamlit.testing.v1 import AppTest
+app = sys.argv[1]
+AppTest.from_file(app, default_timeout=300).run()  # first start
+errors, runs = [], []
+def visitor():
+    for _ in range(4):
+        at = AppTest.from_file(app, default_timeout=300).run()
+        runs.append(1)
+        errors.extend(e.value[:200] for e in at.exception)
+threads = [threading.Thread(target=visitor) for _ in range(4)]
+[t.start() for t in threads]; [t.join() for t in threads]
+print(json.dumps({'runs': len(runs), 'errors': errors}))
+'''
+
+
+def test_concurrent_visitors_load_the_app_without_errors(tmp_path):
+    """Sessions run in parallel threads: loading the app's modules must never break another session's run."""
+    env = {k: v for k, v in os.environ.items() if k not in ('BACKEND_URL', 'JWT_SECRET', 'FRONTEND_PROXY_KEY', 'DATABASE_URL', 'DEVICE_KEY_DIR',
+                                                         'DEPLOYMENT_MODE', 'ADMIN_PASSWORD_RESET', 'MEDSECURE_EMBEDDED_URL', 'MEDSECURE_EMBEDDED_CODE')}
+    env.update({'MEDSECURE_DATA_DIR': str(tmp_path / 'data'), 'PUBLIC_DEMO': 'true'})
+    r = subprocess.run([sys.executable, '-c', CONCURRENT_SCRIPT, str(APP_DIR / 'streamlit_app.py')],
+                       cwd=tmp_path, env=env, capture_output=True, text=True, timeout=900)
+    assert r.returncode == 0, r.stderr[-3000:]
+    out = json.loads(r.stdout.strip().splitlines()[-1])
+    assert out['runs'] == 16 and out['errors'] == []

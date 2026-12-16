@@ -5,22 +5,45 @@ device registration and authentication stay in the backend; this app only calls 
 Run locally:  streamlit run streamlit_app/streamlit_app.py   (BACKEND_URL points at a running API; without it the
 backend is started inside this app, as on free Streamlit Community Cloud)
 """
+import os
 import sys
+import threading
 
 import streamlit as st
 
-# Load this app's own modules fresh on every run. After a push, Streamlit Community Cloud re-runs this script but keeps
-# modules imported by the previous version, so a new page could otherwise meet an old ui.py. These modules hold only
-# constants; the embedded backend's state lives in the environment and Streamlit's resource cache, and it restarts
-# itself when the backend code changes.
-for _name in [n for n in sys.modules if n in ('api', 'ui', 'views', 'embedded_backend') or n.startswith('views.')]:
-    del sys.modules[_name]
+# After a push, Streamlit Community Cloud re-runs this script but keeps the modules imported by the previous version, so a
+# new page could meet an old ui.py. When any of this app's own modules changed on disk since it was imported, all of them
+# are imported afresh (they hold only constants; the embedded backend's state lives in the environment and Streamlit's
+# resource cache, and it restarts itself when the backend code changes). Sessions run in parallel threads, so the check
+# and the imports run under one process-wide lock, and nothing is reloaded unless a file actually changed.
+_RELOAD_LOCK = sys.__dict__.setdefault('_medsecure_reload_lock', threading.RLock())
 
-import api  # noqa: E402
-import embedded_backend  # noqa: E402
-import ui  # noqa: E402
-from views import (accounts, authentication, behaviour, communication, devices, image_detection, incidents, network_ai, overview,
-                   project, research, scenarios, traffic_analysis)  # noqa: E402
+
+def _app_modules() -> list[str]:
+    return [n for n in sys.modules if n in ('api', 'ui', 'views', 'embedded_backend') or n.startswith('views.')]
+
+
+def _changed(name: str) -> bool:
+    module = sys.modules.get(name)
+    try:
+        return getattr(module, '_medsecure_mtime', None) != os.stat(module.__file__).st_mtime_ns
+    except (AttributeError, TypeError, OSError):
+        return True
+
+
+with _RELOAD_LOCK:
+    if any(_changed(n) for n in _app_modules()):
+        for _name in _app_modules():
+            sys.modules.pop(_name, None)
+    import api
+    import embedded_backend
+    import ui
+    from views import (accounts, authentication, behaviour, communication, devices, image_detection, incidents, network_ai,
+                       overview, project, research, scenarios, traffic_analysis)
+    for _name in _app_modules():
+        _module = sys.modules[_name]
+        if getattr(_module, '__file__', None):
+            _module._medsecure_mtime = os.stat(_module.__file__).st_mtime_ns
 
 st.set_page_config(page_title='MedSecure Sentinel', page_icon=':material/shield:', layout='wide', initial_sidebar_state='expanded')
 embedded_backend.ensure_backend()  # free Streamlit Community Cloud: runs the unchanged backend in this app
