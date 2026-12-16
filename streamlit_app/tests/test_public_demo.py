@@ -43,6 +43,10 @@ import json, os, sqlite3, sys
 from streamlit.testing.v1 import AppTest
 app_dir, admin, password, views, previews = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4].split(','), json.loads(sys.argv[5])
 out = {}
+# As on Streamlit Community Cloud after a push: modules from the previous version are still imported.
+import types
+sys.modules['ui'] = types.ModuleType('ui')
+sys.modules['views.research'] = types.ModuleType('views.research')
 at = AppTest.from_file(os.path.join(app_dir, 'streamlit_app.py'), default_timeout=300).run()
 out['main_exceptions'] = [e.value for e in at.exception]
 out['main_inputs'] = [t.label for t in at.text_input]

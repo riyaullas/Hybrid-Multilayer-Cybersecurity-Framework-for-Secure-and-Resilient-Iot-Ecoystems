@@ -5,13 +5,21 @@ device registration and authentication stay in the backend; this app only calls 
 Run locally:  streamlit run streamlit_app/streamlit_app.py   (BACKEND_URL points at a running API; without it the
 backend is started inside this app, as on free Streamlit Community Cloud)
 """
+import sys
+
 import streamlit as st
 
-import api
-import embedded_backend
-import ui
+# Load this app's own modules fresh on every run. After a push, Streamlit Community Cloud re-runs this script but keeps
+# modules imported by the previous version, so a new page could otherwise meet an old ui.py. These modules hold only
+# constants. embedded_backend is kept: it owns the running backend thread.
+for _name in [n for n in sys.modules if n in ('api', 'ui', 'views') or n.startswith('views.')]:
+    del sys.modules[_name]
+
+import api  # noqa: E402
+import embedded_backend  # noqa: E402
+import ui  # noqa: E402
 from views import (accounts, authentication, behaviour, communication, devices, image_detection, incidents, network_ai, overview,
-                   project, research, scenarios, traffic_analysis)
+                   project, research, scenarios, traffic_analysis)  # noqa: E402
 
 st.set_page_config(page_title='MedSecure Sentinel', page_icon=':material/shield:', layout='wide', initial_sidebar_state='expanded')
 embedded_backend.ensure_backend()  # free Streamlit Community Cloud: runs the unchanged backend in this app
