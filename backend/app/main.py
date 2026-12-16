@@ -817,6 +817,7 @@ async def predict_uploaded_image(file: UploadFile = File(...), db: Session = Dep
 # ---------------------------------------------------------------------------
 class NetworkTrafficIn(BaseModel):
     sample: dict[str, float]
+    model: str = 'random_forest'  # or 'rfe_mlp'
 
 
 @app.post('/api/v1/analysis/network-traffic')
@@ -828,10 +829,10 @@ def network_traffic_analysis(body: NetworkTrafficIn, db: Session = Depends(get_d
     except (ImportError, RuntimeError) as exc:
         raise HTTPException(503, f'Network traffic detection is unavailable: {exc}')
     try:
-        result = predict_network_traffic(body.sample)
+        result = predict_network_traffic(body.sample, body.model)
     except ValueError as exc:
         raise HTTPException(422, str(exc))
-    audit(db, user.username, 'network.analyze', 'network-flow', metadata={'classification': result['classification']})
+    audit(db, user.username, 'network.analyze', 'network-flow', metadata={'classification': result['classification'], 'model': result['model']})
     db.commit()
     return result
 

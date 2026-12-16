@@ -8,6 +8,10 @@ import pandas as pd
 MODEL_DIR = Path(__file__).resolve().parent / "network_model"
 MODEL_PATH = MODEL_DIR / "random_forest.joblib"
 PREPROCESS_PATH = MODEL_DIR / "preprocessing.joblib"
+# RFE + MLP from the same training run (ml_image_detection/train_tabular_models.py): an MLP on the 20 RFE-selected
+# features of the same imputed matrix. Optional: the Random Forest works without it.
+RFE_MLP_PATH = MODEL_DIR / "rfe_mlp.joblib"
+MODELS = {"random_forest": "RandomForest-CICIoMT2024", "rfe_mlp": "RFE+MLP-CICIoMT2024"}
 
 if not MODEL_PATH.exists() or not PREPROCESS_PATH.exists():
     raise RuntimeError(
@@ -22,7 +26,22 @@ FEATURES = preprocessing["features"]
 imputer = preprocessing["imputer"]
 
 
-def predict_network_traffic(sample: dict):
+_rfe_mlp = None
+
+
+def _load_rfe_mlp():
+    global _rfe_mlp
+    if _rfe_mlp is None:
+        if not RFE_MLP_PATH.exists():
+            raise RuntimeError("The RFE + MLP model file is missing from app/network_model.")
+        saved = joblib.load(RFE_MLP_PATH)
+        _rfe_mlp = (saved["model"], [FEATURES.index(f) for f in saved["features"]], saved["features"])
+    return _rfe_mlp
+
+
+def predict_network_traffic(sample: dict, model_name: str = "random_forest"):
+    if model_name not in MODELS:
+        raise ValueError("Unknown model. Use one of: " + ", ".join(MODELS))
     missing = [feature for feature in FEATURES if feature not in sample]
     if missing:
         raise ValueError(
@@ -42,21 +61,25 @@ def predict_network_traffic(sample: dict):
         raise ValueError("Features must contain finite numeric values.")
 
     transformed = imputer.transform(frame)
-    prediction = str(model.predict(transformed)[0])
+    chosen, feature_count = model, len(FEATURES)
+    if model_name == "rfe_mlp":
+        chosen, indices, selected = _load_rfe_mlp()
+        transformed, feature_count = transformed[:, indices], len(selected)
+    prediction = str(chosen.predict(transformed)[0])
 
     probabilities = None
-    if hasattr(model, "predict_proba"):
+    if hasattr(chosen, "predict_proba"):
         probabilities = {
             str(label): round(float(prob), 6)
             for label, prob in zip(
-                model.classes_, model.predict_proba(transformed)[0]
+                chosen.classes_, chosen.predict_proba(transformed)[0]
             )
         }
 
     return {
         "classification": prediction,
-        "model": "RandomForest-CICIoMT2024",
-        "feature_count": len(FEATURES),
+        "model": MODELS[model_name],
+        "feature_count": feature_count,
         "probabilities": probabilities,
         "synthetic": False,
         "warning": (

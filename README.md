@@ -66,14 +66,14 @@ MedSecure Sentinel is an academic research prototype that applies multilayer sec
 | CNN (`SmallCNN`) | Classification of 8×8 traffic images | Images generated from CICIoMT2024 flows, 5,000 held-out test images | Accuracy 94.66% (Attack recall 98.5%, Benign recall 90.8%) |
 | Random Forest vs SVM | Traffic classification comparison | IoMT dataset (`datasets/my_data.csv`) | Random Forest 93.93%, SVM 69.30% accuracy |
 
-### Network-traffic detection (Random Forest)
+### Network-traffic detection (Random Forest and RFE + MLP)
 
-The **Network Traffic AI** page classifies a single network flow as `Attack` or `Benign`.
+The **Network Traffic AI** page classifies a single network flow as `Attack` or `Benign` with either model, or both side by side.
 
-- **Model files:** `backend/app/network_model/random_forest.joblib` (100 trees) and `preprocessing.joblib`, which holds the 45 feature names and the median `SimpleImputer` fitted on the training split.
+- **Model files:** `backend/app/network_model/random_forest.joblib` (100 trees) and `preprocessing.joblib`, which holds the 45 feature names and the median `SimpleImputer` fitted on the training split. `rfe_mlp.joblib` is the MLP from the same training run, on the 20 RFE-selected features of the same imputed input.
 - **Data:** the CICIoMT2024 Wi-Fi/MQTT binary subset. A train/test overlap audit found no shared rows.
-- **Service and API:** `backend/app/network_detection.py` serves `POST /api/v1/analysis/network-traffic`, which takes `{"sample": {<45 features>}}`, requires authentication and writes every prediction to the audit log.
-- **Evaluation:** `ml_image_detection/reports/tabular/random_forest_metrics.json`. `backend/tests/test_network_detection.py` reproduces the recorded metrics exactly when the test CSV is available; set `MEDSECURE_CICIOMT_TEST_CSV` to its location.
+- **Service and API:** `backend/app/network_detection.py` serves `POST /api/v1/analysis/network-traffic`, which takes `{"sample": {<45 features>}, "model": "random_forest" | "rfe_mlp"}`, requires authentication and writes every prediction to the audit log.
+- **Evaluation:** `ml_image_detection/reports/tabular/random_forest_metrics.json` and `rfe_plus_mlp_metrics.json`. `backend/tests/test_network_detection.py` reproduces both recorded accuracies exactly when the test CSV is available; set `MEDSECURE_CICIOMT_TEST_CSV` to its location.
 - **Scripts:** `ml_image_detection/train_tabular_models.py` (training) and `ml_image_detection/validate_network_model.py` (evaluation).
 - **Version note:** the model files were saved with scikit-learn 1.9.1. The application pins 1.8.0 because the SVM comparison model cannot be loaded by 1.9.x. Under 1.8.0 the Random Forest reproduces the recorded test-set predictions exactly and logs a single `InconsistentVersionWarning` when it loads.
 

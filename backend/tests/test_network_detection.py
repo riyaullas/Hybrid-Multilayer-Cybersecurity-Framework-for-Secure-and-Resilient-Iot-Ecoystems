@@ -60,6 +60,36 @@ def test_random_forest_reproduces_recorded_test_accuracy():
     assert abs(float((pred == y[keep].to_numpy()).mean()) - 0.9866858626502762) < 1e-12
 
 
+def test_rfe_mlp_reproduces_recorded_test_accuracy():
+    """The saved RFE + MLP file is the model the stored report describes (same run, same test split)."""
+    import numpy as np
+    import pandas as pd
+    from app.network_detection import _load_rfe_mlp, imputer
+    recorded = json.loads((Path(__file__).resolve().parents[2] / 'ml_image_detection' / 'reports' / 'tabular' /
+                           'rfe_plus_mlp_metrics.json').read_text())['accuracy']
+    mlp, indices, selected = _load_rfe_mlp()
+    assert len(selected) == 20
+    df = pd.read_csv(TEST_CSV)
+    y = df['label'].astype(str).str.strip()
+    keep = y.isin(['Attack', 'Benign'])
+    X = df.loc[keep, FEATURES].apply(pd.to_numeric, errors='coerce').replace([np.inf, -np.inf], np.nan)
+    pred = mlp.predict(imputer.transform(X)[:, indices])
+    assert abs(float((pred == y[keep].to_numpy()).mean()) - recorded) < 1e-12
+
+
+@pytest.mark.parametrize('label', ['Attack', 'Benign'])
+def test_rfe_mlp_runs_on_real_flows(label):
+    res = predict_network_traffic(SAMPLES[label]['features'], 'rfe_mlp')
+    assert res['model'] == 'RFE+MLP-CICIoMT2024' and res['feature_count'] == 20
+    assert res['classification'] in ('Attack', 'Benign')
+    assert abs(sum(res['probabilities'].values()) - 1) < 1e-6
+
+
+def test_unknown_model_is_rejected():
+    with pytest.raises(ValueError):
+        predict_network_traffic(SAMPLES['Benign']['features'], 'svm')
+
+
 # ---------------------------------------------------------------- API
 
 @pytest.fixture(scope='module')
@@ -105,6 +135,13 @@ def test_network_api_predicts(client, headers, label):
     assert r.status_code == 200, r.text
     assert r.json()['classification'] == label
     assert r.json()['model'] == 'RandomForest-CICIoMT2024'
+
+
+def test_network_api_runs_the_rfe_mlp_model(client, headers):
+    r = client.post(URL, headers=headers, json={'sample': SAMPLES['Benign']['features'], 'model': 'rfe_mlp'})
+    assert r.status_code == 200, r.text
+    assert r.json()['model'] == 'RFE+MLP-CICIoMT2024'
+    assert client.post(URL, headers=headers, json={'sample': SAMPLES['Benign']['features'], 'model': 'svm'}).status_code == 422
 
 
 def test_network_api_validation(client, headers):
