@@ -1,4 +1,6 @@
-"""Network Topology, Settings and About Project (as in the React frontend)."""
+"""Network Topology, Settings and About, laid out as the React pages (frontend/src/App.tsx: Topology, SettingsPage, About)."""
+import html
+
 import streamlit as st
 
 import api
@@ -9,36 +11,44 @@ LAYERS = [('Cryptographic authentication', 'RSA-PSS / SHA-256 challenge-response
           ('Communication monitoring', 'Transparent statistical anomaly rules'),
           ('Credential misuse', 'Threshold-based suspicious pattern detection'),
           ('Firmware integrity', 'SHA-256 comparison and version policy')]
-COLOURS = {'Low': '#4bd4a0', 'Medium': '#f2b75b', 'High': '#ff9a62', 'Critical': '#ff727e'}
+
+TOPOLOGY_CSS = """<style>
+.ms-topo{border:1px solid #25364b;background-color:#0e1928;background-image:radial-gradient(#25394e 1px,transparent 1px);
+ background-size:19px 19px;border-radius:10px;padding:20px;margin-bottom:18px;min-height:300px}
+.ms-topo-note{display:flex;align-items:center;gap:8px;color:#92a7bf;font-size:11.5px;margin-bottom:24px}.ms-topo-note svg{color:#66d7dc}
+.ms-topo-nodes{display:flex;align-items:stretch;justify-content:center;gap:13px;flex-wrap:wrap}
+.ms-topo-node{width:160px;display:flex;align-items:center;flex-direction:column;gap:7px;text-align:center;padding:13px 9px;
+ border:1px solid #31505f;border-radius:9px;background:#102532}
+.ms-topo-node.high,.ms-topo-node.critical{border-color:#8b4650;background:#2b1b27}.ms-topo-node.medium{border-color:#79603b;background:#2a251d}
+.ms-topo-icon{width:34px;height:34px;display:grid;place-items:center;background:#1c3b48;color:#6adce0;border-radius:8px}
+.ms-topo-node b{font-size:12px;color:#e7edf7}.ms-topo-node small{color:#8a9cb3;font-size:10.5px}.ms-topo-node>span:last-child{font-size:10.5px;color:#9bb0c4}
+.ms-topo-links{display:flex;gap:9px;justify-content:center;flex-wrap:wrap;margin-top:23px}
+.ms-topo-links span{font-size:10.5px;padding:7px 9px;background:#142535;border:1px solid #30465b;border-radius:6px;color:#a4bacd}
+.ms-topo-links .danger{border-color:#8a4550;color:#ff9ba3}
+</style>"""
 
 
 def render_topology() -> None:
-    ui.page_header('Network topology', 'Backend-derived device graph. Connections are illustrative, not live network observations.')
+    ui.page_header('Network topology', 'Backend-derived device graph for the synthetic environment. Connections are illustrative, '
+                   'not live network observations.')
     data = ui.call(api.get, '/topology')
     if not data:
         return
     nodes, edges = data['nodes'], data['edges']
-    ui.note(f"Topology · {len(nodes)} nodes · {len(edges)} links. The backend links every device to a registered gateway; "
-            + ('' if edges else 'no gateway is registered here, so there are no links to draw. ')
-            + 'Node colour shows the device\'s current risk category.')
-    dot = ['digraph G {', 'bgcolor="transparent"; rankdir=LR; node [shape=box, style="rounded,filled", fontname="Helvetica", '
-           'fontcolor="#e8eef7", color="#36bfc6", fillcolor="#13233b"]; edge [color="#5b6b82"];']
-    for n in nodes:
-        d = n['device']
-        colour = COLOURS.get(d.get('risk_category') or '', '#36bfc6')
-        shape = 'hexagon' if n['type'] == 'gateway' else 'box'
-        dot.append(f'"{n["id"]}" [label="{n["label"]}\\n{n["id"]}\\nTrust {d["trust_score"]}%", color="{colour}", shape={shape}];')
-    for e in edges:
-        dot.append(f'"{e["source"]}" -> "{e["target"]}" [color="{"#ff727e" if e["suspicious"] else "#5b6b82"}"];')
-    dot.append('}')
-    with ui.panel('Device graph', 'graph'):
-        if nodes:
-            st.graphviz_chart('\n'.join(dot), width='stretch')
-        else:
-            st.caption('No devices are registered.')
-    with ui.panel('Device connection records', 'edges'):
-        ui.html_table([{**e, 'flag': 'Suspicious' if e['suspicious'] else 'Normal'} for e in edges],
-                      [('source', 'Source'), ('target', 'Destination'), ('flag', 'Status')], empty='No connections recorded.')
+    cards = ''.join(
+        f'<div class="ms-topo-node {html.escape((n["device"].get("risk_category") or "").lower())}">'
+        f'<div class="ms-topo-icon">{ui.icon("wifi" if n["type"] == "gateway" else "heart", 18)}</div>'
+        f'<b>{html.escape(n["label"])}</b><small>{html.escape(n["id"])}</small>{ui.severity_badge(n["device"].get("risk_category"))}'
+        f'<span>Trust {ui.num(n["device"].get("trust_score"))}%</span></div>' for n in nodes)
+    links = ''.join(f'<span class="{"danger" if e["suspicious"] else ""}">{html.escape(e["source"])} → {html.escape(e["target"])}'
+                    f'{" · suspicious" if e["suspicious"] else ""}</span>' for e in edges)
+    st.markdown(TOPOLOGY_CSS + f'<div class="ms-topo"><div class="ms-topo-note">{ui.icon("network", 17)} Synthetic topology · '
+                f'{len(nodes)} nodes · {len(edges)} links</div><div class="ms-topo-nodes">{cards}</div>'
+                f'<div class="ms-topo-links">{links}</div></div>', unsafe_allow_html=True)
+    with ui.panel('Device connection records', 'topo-edges'):
+        ui.html_table([{'source': e['source'], 'target': e['target'], 'severity': 'High' if e['suspicious'] else 'Low'} for e in edges],
+                      [('source', 'Source'), ('target', 'Destination'), ('severity', 'Flag')],
+                      empty='No connections: the backend links devices to a registered gateway, and none is registered.')
 
 
 def render_settings() -> None:
@@ -46,48 +56,35 @@ def render_settings() -> None:
     s = ui.call(api.get, '/settings')
     if not s:
         return
-    ui.note('Weights must total 100%. Current default values are prototype assumptions, not calibrated values.')
-    left, right = st.columns(2, gap='medium')
-    with left:
-        with ui.panel('Risk engine weights', 'weights'):
-            ui.html_table([{'layer': k, 'weight': f'{v}%'} for k, v in (s.get('risk_weights') or {}).items()],
-                          [('layer', 'Security layer'), ('weight', 'Weight')])
-        with ui.panel('Credential thresholds', 'cred'):
-            ui.html_table([{'key': k, 'value': v} for k, v in (s.get('credentials') or {}).items()],
-                          [('key', 'Credential threshold'), ('value', 'Value')])
-    with right:
-        with ui.panel('Communication thresholds', 'comm'):
-            ui.html_table([{'key': k, 'value': v} for k, v in (s.get('communication') or {}).items()],
-                          [('key', 'Communication threshold'), ('value', 'Value')])
-        with ui.panel('Policy', 'policy'):
-            ui.html_table([{'key': 'Minimum firmware version', 'value': s.get('minimum_firmware_version')},
-                           {'key': 'Low layer-coverage alert', 'value': f"{s.get('low_coverage_alert_pct')}%"},
-                           *({'key': f'Behavioral AI {k}', 'value': v} for k, v in (s.get('ml') or {}).items())],
-                          [('key', 'Setting'), ('value', 'Value')])
-    if ui.read_only():
-        ui.public_notice('Changing settings')
+    with ui.panel('Risk engine weights', 'set-weights'):
+        ui.muted('Weights must total 100%. Current default values are prototype assumptions.')
+        ui.html_table([{'layer': k, 'weight': f'{v}%'} for k, v in (s.get('risk_weights') or {}).items()],
+                      [('layer', 'Security layer'), ('weight', 'Weight')])
+    with ui.panel('Detection thresholds', 'set-thresholds'):
+        ui.html_table([{'key': k, 'value': v} for k, v in (s.get('communication') or {}).items()],
+                      [('key', 'Communication threshold'), ('value', 'Value')])
+        ui.html_table([{'key': k, 'value': v} for k, v in (s.get('credentials') or {}).items()],
+                      [('key', 'Credential threshold'), ('value', 'Value')])
+        ui.setting_rows([('Minimum firmware version', s.get('minimum_firmware_version')),
+                         ('Low evidence coverage alert', f"{s.get('low_coverage_alert_pct')}%")])
+        if not ui.is_admin():
+            role = 'a public visitor' if ui.read_only() else 'an analyst'
+            ui.muted(f'You are signed in as {role}. Only administrators may modify settings.')
 
 
 def render_about() -> None:
-    ui.page_header('About MedSecure Sentinel', 'A software-only academic prototype for studying multilayer security in simulated healthcare IoT environments.')
-    st.markdown('<div style="padding:22px 24px;border:1px solid rgba(54,191,198,.25);border-radius:14px;margin-bottom:14px"><div style="font-size:10px;letter-spacing:1.4px;color:#36bfc6">'
-                'OFFICIAL PROJECT TITLE</div><div style="font-size:20px;font-weight:700;margin:6px 0">A Hybrid Multilayer '
-                'Cybersecurity Framework for Secure and Resilient IoT Ecosystems</div><div style="color:#8191a8">'
-                'Intelligent Security for Resilient IoT Ecosystems</div></div>', unsafe_allow_html=True)
-    left, right = st.columns(2, gap='medium')
-    with left, ui.panel('Security layers', 'layers'):
-        ui.html_table([{'layer': a, 'method': b} for a, b in LAYERS], [('layer', 'Layer'), ('method', 'Method')])
-        st.caption('Plus the machine-learning modules: Random Forest and RFE + MLP network-flow detection (CICIoMT2024), '
-                   'Random Forest on the DMP IoMT dataset, and a CNN on traffic-representation images.')
-    with right, ui.panel('Important limitations', 'limits'):
-        st.markdown('- Simulated scenarios, telemetry and keys are synthetic; the two registered devices and their flows come '
-                    'from the DMP IoMT dataset (my_data.csv).\n'
-                    '- Risk weights and thresholds are configurable prototype assumptions, not calibrated probabilities.\n'
-                    '- MITM-like indicators are not proof of interception.\n'
-                    '- No clinical effectiveness or real-world hospital deployment is claimed.\n'
-                    '- Local demo device keys are for educational simulation, not production use.')
-    with ui.panel('How to read the source labels', 'sources'):
-        ui.provenance_legend()
-        st.caption('Dataset: computed from the project datasets. Simulation: generated by a reproducible scenario. '
-                   'Application: produced by the running app (for example a sign-in or an authentication check). '
-                   'Preview: produced by the real code for a public visitor and not saved.')
+    ui.page_header('About MedSecure Sentinel', 'A software-only academic prototype for studying multilayer security in simulated '
+                   'healthcare IoT environments.')
+    with ui.panel('Official project title', 'about-title'):
+        st.markdown('<h2 class="ms-official">A Hybrid Multilayer Cybersecurity Framework for Secure and Resilient IoT Ecosystems</h2>',
+                    unsafe_allow_html=True)
+        ui.muted('Intelligent Security for Resilient IoT Ecosystems')
+    left, right = ui.two_col()
+    with left, ui.panel('Security layers', 'about-layers'):
+        ui.security_list([(a, b, True) for a, b in LAYERS])
+    with right, ui.panel('Important limitations', 'about-limits'):
+        st.markdown('<ul class="ms-doc-list"><li>All devices, network addresses, and security scenarios are synthetic.</li>'
+                    '<li>Risk weights and thresholds are configurable prototype assumptions, not calibrated probabilities.</li>'
+                    '<li>MITM-like indicators are not proof of interception.</li>'
+                    '<li>No clinical effectiveness or real-world hospital deployment is claimed.</li>'
+                    '<li>Local demo device keys are for educational simulation, not production use.</li></ul>', unsafe_allow_html=True)

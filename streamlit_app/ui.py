@@ -40,6 +40,16 @@ ICONS = {
     'chevron': '<path d="m9 18 6-6-6-6"/>',
     'gauge': '<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>',
     'check': '<path d="M20 6 9 17l-5-5"/>',
+    'check-circle': '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
+    'heart': '<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/><path d="M3.22 12H9.5l.5-1 2 4.5 2-7 1.5 3.5h5.27"/>',
+    'search': '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+    'key': '<path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/>',
+    'brain': '<path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/>',
+    'server': '<rect width="20" height="8" x="2" y="2" rx="2"/><rect width="20" height="8" x="2" y="14" rx="2"/><path d="M6 6h.01M6 18h.01"/>',
+    'file': '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>',
+    'image': '<rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/>',
+    'network': '<rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/>',
+    'play': '<polygon points="6 3 20 12 6 21 6 3"/>',
 }
 
 
@@ -101,6 +111,8 @@ CSS = """
   .ms-note.lock svg{color:#f2b75b}
   /* metric cards */
   .ms-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:13px;margin-bottom:18px}
+  .ms-metrics.compact{grid-template-columns:repeat(4,minmax(0,1fr))}.ms-metrics.compact .ms-metric{padding:13px}
+  .ms-metrics.compact .ms-metric-icon{margin-bottom:10px}.ms-metrics.compact .ms-metric-value{font-size:21px}
   .ms-metric{border:1px solid #243348;border-radius:10px;background:linear-gradient(140deg,#111c2c,#0f1927);padding:16px 17px;min-width:0}
   .ms-metric-icon{width:33px;height:33px;border-radius:8px;display:grid;place-items:center;color:#63dbe0;background:#17323f;margin-bottom:14px}
   .ms-metric-icon.green{color:#4bd4a0;background:#14352f}.ms-metric-icon.amber{color:#f2b75b;background:#392c1b}.ms-metric-icon.red{color:#ff727e;background:#3a222d}
@@ -143,6 +155,51 @@ CSS = """
   .stButton button[kind="primary"],.stFormSubmitButton button[kind="primaryFormSubmit"]{color:#06222b;font-weight:600}
   [data-testid="stExpander"] details{background:#101a29;border-color:#233247}
   h2,h3{letter-spacing:-.4px}
+  /* React components: device cell, security list, setting rows, footnote, result header, bands, confusion, docs */
+  .ms-device-cell{display:flex;align-items:center;gap:9px}
+  .ms-device-symbol{width:29px;height:29px;border-radius:7px;background:#193341;color:#63d8df;display:grid;place-items:center;flex-shrink:0}
+  .ms-device-cell b{display:block;color:#dce6f3;font-size:12px}.ms-device-cell small{display:block;color:#71839c;font-size:10.5px;margin-top:3px}
+  .ms-security-list>div{display:flex;gap:11px;padding:13px 0;border-bottom:1px solid #202f42}
+  .ms-security-list>div:last-child{border:0}
+  .ms-security-list svg{color:#62d7ba;flex-shrink:0;margin-top:1px}.ms-security-list .warn svg{color:#f2b75b}
+  .ms-security-list b{display:block;font-size:12.5px;color:#dce6f2}.ms-security-list small{display:block;font-size:11.5px;color:#8597ad;margin-top:4px;line-height:1.5}
+  .ms-setting-row{display:flex;justify-content:space-between;gap:12px;padding:12px 2px;border-top:1px solid #223044;font-size:12.5px;color:#9aabc0}
+  .ms-setting-row b{color:#dfe8f4;text-align:right}
+  .ms-footnote{font-size:11px;color:#71839a;margin:14px 2px}
+  .ms-muted{font-size:12px;color:#8395ad;line-height:1.6}
+  .ms-result-header{display:flex;align-items:center;gap:10px;padding:15px;border:1px solid #285347;background:#122d2a;border-radius:9px;margin:6px 0 14px;color:#72e1b7}
+  .ms-result-header.bad{border-color:#653341;background:#2b1b25;color:#ff8f99}
+  .ms-result-header b{font-size:13.5px}.ms-result-header p{font-size:12px;margin:4px 0 0;color:#9dcdbd}.ms-result-header.bad p{color:#e2aab1}
+  .ms-band-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:4px 0 8px}
+  .ms-band{display:flex;flex-direction:column;gap:8px;background:#0d1725;border:1px solid #27384d;border-radius:8px;padding:13px}
+  .ms-band>b{font:600 19px 'Space Grotesk',sans-serif;color:#e7edf7}.ms-band small{color:#8799b1;font-size:11px}
+  .ms-confusion{display:grid;grid-template-columns:1fr 1fr 1fr;gap:7px;text-align:center;margin:6px 0}
+  .ms-confusion>div{font-size:11.5px;color:#8fa1b8;padding:8px}
+  .ms-confusion strong{padding:20px 8px;border-radius:8px;background:#14362f;color:#76dfb7;font:600 24px 'Space Grotesk',sans-serif}
+  .ms-confusion strong small{font-size:11px;display:block;color:#a1cabb;font-family:'DM Sans',sans-serif}
+  .ms-confusion .fp,.ms-confusion .fn{background:#392b20;color:#f4bf73}
+  .ms-doc-list{padding:4px 20px 8px;color:#a5b4c8;font-size:12.5px;line-height:1.8}
+  .ms-official{font:600 21px/1.5 'Space Grotesk',sans-serif;margin:10px 2px;color:#e6f3f5}
+  .ms-sev-verified{background:#14352e;color:#68dcb0}.ms-sev-anomalous,.ms-sev-rejected{background:#42232d;color:#ff8290}
+  .ms-status{font-size:10.5px;padding:4px 8px;border:1px solid #2b4656;background:#132b38;color:#89dbe0;border-radius:5px;display:inline-block;margin:0 5px 5px 0}
+  /* React .feature-banner (controlled scenario runner) */
+  [class*="st-key-banner-"]{background:#101e2c;border:1px solid #284153;border-radius:10px;padding:16px 18px;margin-bottom:6px}
+  .ms-feature{display:flex;gap:15px;align-items:flex-start}
+  .ms-feature-icon{width:42px;height:42px;border-radius:10px;background:#193743;color:#6cdee1;display:grid;place-items:center;flex-shrink:0}
+  .ms-feature h3{font-size:14px!important;margin:0 0 5px!important;padding:0!important;color:#e7edf7}
+  .ms-feature p{font-size:12px;color:#8da0b8;margin:0;line-height:1.5}
+  .ms-json{white-space:pre-wrap;overflow:auto;max-height:340px;background:#0b1421;color:#a9c7da;border:1px solid #24364b;border-radius:6px;padding:15px;margin:8px 0;font:11.5px/1.7 ui-monospace,monospace}
+  .ms-sub-heading{margin:22px 0 14px}.ms-sub-heading h1{font-size:23px!important}
+  /* table whose rows carry a real button (React Table with an action column) */
+  [class*="st-key-rowtable-"]{gap:0!important;overflow-x:auto}
+  [class*="st-key-rowtable-"] [data-testid="stHorizontalBlock"]{border-bottom:1px solid #1e2c3f;padding:5px 14px;align-items:center;gap:12px;flex-wrap:nowrap;min-width:900px}
+  [class*="st-key-rowtable-"] [data-testid="stHorizontalBlock"]:hover{background:#132033}
+  [class*="st-key-rowtable-"] [data-testid="stHorizontalBlock"]:first-child{background:#111d2d;border-bottom-color:#25344a}
+  [class*="st-key-rowtable-"] [data-testid="stHorizontalBlock"]:first-child:hover{background:#111d2d}
+  .ms-th{font-size:10px;color:#8191a8;text-transform:uppercase;letter-spacing:.8px;font-weight:600;padding:5px 0}
+  .ms-td{font-size:12px;color:#b5c2d4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  [class*="st-key-rowtable-"] .stButton button{min-height:30px;padding:2px 10px;font-size:11.5px}
+  @media(max-width:760px){.ms-band-grid{grid-template-columns:repeat(2,1fr)}}
   /* footer */
   .ms-footer{display:flex;justify-content:space-between;gap:10px;padding:16px 0 4px;margin-top:36px;border-top:1px solid #1c2a3c;color:#63758e;font-size:10px;letter-spacing:.6px;flex-wrap:wrap}
   .ms-footer b{color:#3b7180;margin:0 4px}
@@ -218,10 +275,11 @@ def topbar(title: str) -> None:
                 f'{mode}{_user_chip()}</div></div>', unsafe_allow_html=True)
 
 
-def page_header(title: str, subtitle: str, eyebrow: str | None = None) -> None:
-    inject_css()
-    if st.session_state.get('token'):
-        topbar(title)
+def page_header(title: str, subtitle: str, eyebrow: str | None = None, bar: bool = True) -> None:
+    if bar:
+        inject_css()
+        if st.session_state.get('token'):
+            topbar(title)
     eyebrow = eyebrow or EYEBROWS.get(title, 'MEDSECURE SENTINEL')
     st.markdown(f'<div class="ms-heading"><div class="ms-eyebrow">{html.escape(eyebrow)}</div><h1>{html.escape(title)}</h1>'
                 f'<p>{subtitle}</p></div>', unsafe_allow_html=True)
@@ -231,14 +289,15 @@ def note(text: str) -> None:
     st.markdown(f'<div class="ms-note">{icon("activity")}<span>{text}</span></div>', unsafe_allow_html=True)
 
 
-def metric_cards(cards: list[tuple]) -> None:
+def metric_cards(cards: list[tuple], compact: bool | None = None) -> None:
     """cards: (label, value, icon, tone, hint) — tone is '', 'green', 'amber' or 'red'."""
     out = []
     for label, value, ic, tone, hint in cards:
         out.append(f'<div class="ms-metric"><div class="ms-metric-icon {tone}">{icon(ic)}</div>'
                    f'<div class="ms-metric-label">{html.escape(str(label))}</div><div class="ms-metric-value">{html.escape(str(value))}</div>'
                    + (f'<div class="ms-metric-hint">{html.escape(str(hint))}</div>' if hint else '') + '</div>')
-    st.markdown('<div class="ms-metrics">' + ''.join(out) + '</div>', unsafe_allow_html=True)
+    compact = len(cards) == 4 if compact is None else compact
+    st.markdown(f'<div class="ms-metrics{" compact" if compact else ""}">' + ''.join(out) + '</div>', unsafe_allow_html=True)
 
 
 def panel(title: str, key: str, extra: str = ''):
@@ -270,8 +329,9 @@ def category_list(counts: dict) -> None:
     st.markdown(rows, unsafe_allow_html=True)
 
 
-def html_table(rows: list[dict], columns: list[tuple[str, str]], empty: str = 'No records.') -> None:
-    """Small styled table (as in the React frontend). Values in 'severity' / 'risk_category' / 'source' columns become pills."""
+def html_table(rows: list[dict], columns: list[tuple[str, str]], empty: str = 'No records.', html_cols: tuple = ()) -> None:
+    """Small styled table (as in the React frontend). Values in 'severity' / 'risk_category' / 'source' columns become pills.
+    Columns named in html_cols hold HTML built by this module's helpers (already escaped)."""
     if not rows:
         st.markdown(f'<div class="ms-empty">{html.escape(empty)}</div>', unsafe_allow_html=True)
         return
@@ -281,7 +341,9 @@ def html_table(rows: list[dict], columns: list[tuple[str, str]], empty: str = 'N
         cells = []
         for key, _ in columns:
             v = r.get(key)
-            if key in ('severity', 'risk_category'):
+            if key in html_cols:
+                cells.append(f'<td>{v if v not in (None, "") else "—"}</td>')
+            elif key in ('severity', 'risk_category'):
                 cells.append(f'<td>{severity_badge(v)}</td>')
             elif key == 'source':
                 cells.append(f'<td>{source_badge(v)}</td>')
@@ -302,7 +364,7 @@ def source_badge(source: str | None) -> str:
 
 
 def severity_badge(sev: str | None) -> str:
-    cls = (sev or '').lower() if (sev or '') in SEVERITY_COLOURS else 'none'
+    cls = (sev or '').lower() if (sev or '') in SEVERITY_COLOURS or (sev or '').lower() in ('verified', 'anomalous', 'rejected') else 'none'
     return f'<span class="ms-pill ms-sev-{cls}">{html.escape(sev or "—")}</span>'
 
 
@@ -373,11 +435,13 @@ def latest_event(device_id: str, category: str, require: str | None = None) -> d
 
 
 def device_label(d: dict) -> str:
-    link = 'dataset-linked' if d.get('dataset_linked') else 'not dataset-linked'
-    return f"{d['device_id']} · {d['name']} ({link})"
+    """As the React DeviceSelect: name (id) · dataset-linked."""
+    return f"{d['name']} ({d['device_id']})" + (' · dataset-linked' if d.get('dataset_linked') else '')
 
 
-def pick_device(key: str, *, only_linked: bool = False, help: str | None = None) -> dict | None:
+def pick_device(key: str, *, only_linked: bool = False, help: str | None = None, label: str = 'Device',
+                none_label: str | None = None) -> dict | None:
+    """React DeviceSelect. With none_label, the first option is 'no device' and returns None."""
     data = call(api.get, '/devices')
     if not data:
         return None
@@ -387,7 +451,9 @@ def pick_device(key: str, *, only_linked: bool = False, help: str | None = None)
                 if only_linked else 'No devices are registered yet.')
         return None
     labels = {device_label(d): d for d in items}
-    choice = st.selectbox('Device ID', list(labels), key=key, help=help)
+    if none_label is not None:
+        labels = {none_label: None, **labels}
+    choice = st.selectbox(label, list(labels), key=key, help=help)
     return labels[choice]
 
 
@@ -416,3 +482,103 @@ def ordered_bar(values: dict, order: list[str], colours: dict | None = None, hei
         x=alt.X('category:N', sort=order, title=None, axis=alt.Axis(labelAngle=0)),
         y=alt.Y('count:Q', title=None, axis=alt.Axis(tickMinStep=1)), color=colour, tooltip=['category', 'count'])
     st.altair_chart(chart.properties(height=height), width='stretch')
+
+
+# ---- React component equivalents (frontend/src/App.tsx) ----
+
+def device_cell(name: str, device_id: str) -> str:
+    return (f'<div class="ms-device-cell"><div class="ms-device-symbol">{icon("heart", 16)}</div>'
+            f'<div><b>{html.escape(str(name))}</b><small>{html.escape(str(device_id))}</small></div></div>')
+
+
+def security_list(items: list[tuple[str, str, bool]]) -> None:
+    """(title, text, ok) rows with a check icon, or a warning icon when ok is False (React .security-list)."""
+    rows = ''.join(f'<div class="{"" if ok else "warn"}">{icon("check-circle" if ok else "alert", 17)}<div><b>{html.escape(t)}</b>'
+                   f'<small>{html.escape(x)}</small></div></div>' for t, x, ok in items)
+    st.markdown(f'<div class="ms-security-list">{rows}</div>', unsafe_allow_html=True)
+
+
+def setting_rows(pairs: list[tuple[str, Any]]) -> None:
+    st.markdown(''.join(f'<div class="ms-setting-row"><span>{html.escape(str(k))}</span><b>{html.escape(str(v))}</b></div>'
+                        for k, v in pairs), unsafe_allow_html=True)
+
+
+def footnote(text: str) -> None:
+    st.markdown(f'<div class="ms-footnote">{text}</div>', unsafe_allow_html=True)
+
+
+def muted(text: str) -> None:
+    st.markdown(f'<div class="ms-muted">{text}</div>', unsafe_allow_html=True)
+
+
+def result_header(title: str, detail: str = '', ok: bool = True) -> None:
+    st.markdown(f'<div class="ms-result-header{"" if ok else " bad"}">{icon("check-circle" if ok else "alert", 20)}<div>'
+                f'<b>{html.escape(title)}</b>' + (f'<p>{detail}</p>' if detail else '') + '</div></div>', unsafe_allow_html=True)
+
+
+def status_pills(labels: list[str]) -> str:
+    return ''.join(f'<span class="ms-status">{html.escape(str(x))}</span>' for x in labels)
+
+
+def two_col():
+    """React .two-col: two equal panels side by side (stacked on narrow screens by Streamlit)."""
+    return st.columns(2, gap='medium')
+
+
+def header_with_actions(title: str, subtitle: str, n_actions: int, eyebrow: str | None = None):
+    """Page heading with action buttons on the right (React PageHeader action). Returns the action columns."""
+    inject_css()
+    if st.session_state.get('token'):
+        topbar(title)
+    cols = st.columns([5] + [1] * n_actions, vertical_alignment='center')
+    with cols[0]:
+        page_header(title, subtitle, eyebrow, bar=False)
+    return cols[1:]
+
+
+def row_table(key: str, rows: list[dict], columns: list[tuple[str, str]], widths: list[float], action: str,
+              html_cols: tuple = (), action_icon: str = ':material/search:') -> str | None:
+    """A styled table with a real button in its last column; returns the 'id' of the row whose button was clicked."""
+    clicked = None
+    with st.container(key=f'rowtable-{key}'):
+        head = st.columns(widths + [0.8])
+        for col, (_, label) in zip(head, columns + [('', action)]):
+            col.markdown(f'<div class="ms-th">{html.escape(label)}</div>', unsafe_allow_html=True)
+        for r in rows:
+            cols = st.columns(widths + [0.8])
+            for col, (k, _) in zip(cols, columns):
+                v = r.get(k)
+                if k in html_cols:
+                    cell = v or '—'
+                elif k in ('severity', 'risk_category'):
+                    cell = severity_badge(v)
+                else:
+                    cell = '—' if v in (None, '') else html.escape(str(v))
+                col.markdown(f'<div class="ms-td">{cell}</div>', unsafe_allow_html=True)
+            if cols[-1].button(action, key=f'{key}-{r["id"]}', icon=action_icon):
+                clicked = r['id']
+    return clicked
+
+
+def num(v: Any) -> str:
+    """Numbers as JavaScript prints them (75.0 -> 75), as in the React pages."""
+    if v is None:
+        return '—'
+    if isinstance(v, float) and v.is_integer():
+        return str(int(v))
+    return str(v)
+
+
+def json_view(data: Any) -> None:
+    """React <pre className="json-view">."""
+    import json
+    st.markdown(f'<pre class="ms-json">{html.escape(json.dumps(data, indent=2, default=str))}</pre>', unsafe_allow_html=True)
+
+
+def feature_banner(key: str, icon_name: str, title: str, text: str):
+    """React .feature-banner. Returns (left, right) columns inside it for the device select and the button."""
+    box = st.container(key=f'banner-{key}')
+    left, right = box.columns([5, 1.2], vertical_alignment='center')
+    left.markdown(f'<div class="ms-feature"><div class="ms-feature-icon">{icon(icon_name, 20)}</div><div><h3>{html.escape(title)}</h3>'
+                  f'<p>{html.escape(text)}</p></div></div>', unsafe_allow_html=True)
+    return left, right

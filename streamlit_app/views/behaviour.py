@@ -1,86 +1,72 @@
-"""Behavioural AI: the backend's Isolation Forest model on synthetic device telemetry (clearly labelled as simulation)."""
+"""Behavioral AI Lab, laid out as the React page (frontend/src/App.tsx, Behavior): single-sample Isolation Forest
+inference next to the held-out synthetic evaluation."""
+import html
+
 import streamlit as st
 
 import api
 import ui
 
-# Centre of the model's synthetic *normal* baseline (backend/app/ml_service.py, synthetic_data). Users can change every value.
-BASELINE = {'packet_rate': 40.0, 'response_ms': 35.0, 'cpu_pct': 30.0, 'memory_pct': 45.0, 'failed_requests': 0.0,
-            'connection_frequency': 3.0, 'bytes_sent': 18000.0, 'session_seconds': 300.0, 'reconnections': 0.0,
-            'error_frequency': 0.0}
-LABELS = {'packet_rate': 'Packet rate (packets/s)', 'response_ms': 'Response time (ms)', 'cpu_pct': 'CPU (%)',
-          'memory_pct': 'Memory (%)', 'failed_requests': 'Failed requests', 'connection_frequency': 'Connections per minute',
-          'bytes_sent': 'Bytes sent', 'session_seconds': 'Session length (s)', 'reconnections': 'Reconnections',
-          'error_frequency': 'Errors'}
+# The React page's default sample (also the Guided Demo Lab scenario C telemetry). Every value can be changed.
+DEFAULTS = {'packet_rate': 130, 'response_ms': 190, 'cpu_pct': 92, 'memory_pct': 93, 'failed_requests': 9,
+            'connection_frequency': 14, 'bytes_sent': 95000, 'session_seconds': 40, 'reconnections': 6, 'error_frequency': 8}
 
 
 def inference() -> None:
-    st.subheader('Analyse device telemetry')
-    presets = {'Normal baseline': BASELINE,
-               'Abnormal (the Guided Demo Lab scenario C values)': {'packet_rate': 130.0, 'response_ms': 190.0, 'cpu_pct': 92.0,
-                   'memory_pct': 93.0, 'failed_requests': 9.0, 'connection_frequency': 14.0, 'bytes_sent': 95000.0,
-                   'session_seconds': 40.0, 'reconnections': 6.0, 'error_frequency': 8.0}}
-    cols = st.columns(len(presets))
-    for col, (name, values) in zip(cols, presets.items()):
-        if col.button(f'Load: {name}', key=f'beh_preset_{name}', width='stretch'):
-            for f, v in values.items():
-                st.session_state[f'beh_{f}'] = v
-    ui.note('The DMP IoMT dataset has no CPU, memory or session fields, so this model works in a <b>synthetic telemetry</b> '
-            'feature space. Values are entered by you; defaults are the centre of the model\'s synthetic normal baseline. '
-            'Results are recorded as <b>simulation</b> evidence.')
-    device = ui.pick_device('behaviour_device', help='The result is recorded against this device and updates its risk score.')
-    with st.form('behaviour'):
-        cols = st.columns(5)
-        for f, v in BASELINE.items():
-            st.session_state.setdefault(f'beh_{f}', v)
-        sample = {f: cols[i % 5].number_input(LABELS[f], min_value=0.0, key=f'beh_{f}') for i, f in enumerate(BASELINE)}
-        submitted = st.form_submit_button('Run Isolation Forest', type='primary')
-    if submitted:
-        body = {'sample': sample, **({'device_id': device['device_id']} if device else {})}
+    device = ui.pick_device('behaviour_device', label='Attribute result to device', none_label='No device (result not linked)')
+    ui.muted('Telemetry values are entered by the user in the synthetic feature space. The dataset does not contain CPU, memory '
+             'or session fields, so they are not populated from dataset records.')
+    cols = st.columns(2)
+    sample = {}
+    for i, (field, value) in enumerate(DEFAULTS.items()):
+        st.session_state.setdefault(f'beh_{field}', value)
+        sample[field] = cols[i % 2].number_input(field.replace('_', ' ').capitalize(), min_value=0, step=1, key=f'beh_{field}')
+    if st.button('Analyze telemetry', type='primary', icon=':material/monitor_heart:'):
+        body = {'sample': {k: float(v) for k, v in sample.items()}, **({'device_id': device['device_id']} if device else {})}
         st.session_state['behaviour_result'] = ui.call(api.post, '/analysis/behavior', json=body)
     res = st.session_state.get('behaviour_result')
     if not res:
         return
-    m = st.columns(3)
-    m[0].metric('Classification', res['classification'])
-    m[1].metric('Decision score', f"{res['decision_score']:.4f}", help='Below 0 means the model treats the sample as an outlier.')
-    if res.get('risk'):
-        m[2].metric('Device risk score', res['risk']['risk_score'])
-    st.markdown(ui.severity_badge('High' if res['classification'] == 'Anomalous' else 'Info') + ui.source_badge('simulation'),
-                unsafe_allow_html=True)
-    if res['unusual_features']:
-        st.markdown('**Features more than 2.5 standard deviations from the baseline**')
-        ui.table(res['unusual_features'])
-    else:
-        st.caption('No feature is more than 2.5 standard deviations from the baseline.')
-    st.caption(f"Model: {res['model']}")
+    st.markdown('<div class="ms-eyebrow" style="margin-top:14px">INFERENCE RESULT</div>'
+                f'<h2 style="margin:0 0 8px">{ui.severity_badge(res["classification"])}</h2>', unsafe_allow_html=True)
+    st.markdown(f"Decision score: **{res['decision_score']:.4f}**")
+    ui.muted('This score is not a calibrated probability.')
+    if res.get('device_id'):
+        risk = res.get('risk') or {}
+        st.markdown(f"Linked to <b>{html.escape(res['device_id'])}</b> · risk now <b>{ui.num(risk.get('risk_score'))}</b> "
+                    f"({html.escape(str(risk.get('risk_category') or '—'))})", unsafe_allow_html=True)
+    ui.html_table([{'feature': f['feature'], 'value': ui.num(f['value']), 'baseline_mean': ui.num(f['baseline_mean']),
+                    'deviation_sigma': ui.num(f['deviation_sigma'])} for f in res.get('unusual_features') or []],
+                  [('feature', 'Feature'), ('value', 'Observed'), ('baseline_mean', 'Baseline mean'), ('deviation_sigma', 'Deviation (σ)')],
+                  empty='No features exceeded the transparent 2.5σ explanation threshold.')
+    st.markdown(ui.source_badge('simulation'), unsafe_allow_html=True)
     ui.preview_note()
 
 
-def benchmark() -> None:
-    st.subheader('Model benchmark')
-    ui.note('Trains and tests an Isolation Forest on the project\'s synthetic telemetry generator (fixed seed). '
-            'The metrics describe that generated data only, not real device traffic.')
-    if st.button('Run benchmark'):
-        st.session_state['behaviour_eval'] = ui.call(api.post, '/analysis/behavior/evaluate')
-    res = st.session_state.get('behaviour_eval')
-    if not res:
+def evaluation() -> None:
+    ui.muted('Reproducible generated benchmark. Not representative of real hospital traffic.')
+    ev = ui.call(api.get, '/research/evaluation')
+    if not ev:
         return
-    m = st.columns(4)
-    m[0].metric('Precision', f"{res['precision']:.3f}")
-    m[1].metric('Recall', f"{res['recall']:.3f}")
-    m[2].metric('F1', f"{res['f1']:.3f}")
-    m[3].metric('False positive rate', f"{res['false_positive_rate']:.3f}")
-    ui.table([{'true_positive': res['true_positive'], 'false_negative': res['false_negative'],
-               'true_negative': res['true_negative'], 'false_positive': res['false_positive'],
-               'training_samples': res['training_samples'], 'test_samples': res['test_samples']}])
-    st.caption(res['note'])
+    ui.metric_cards([('Precision', f"{ev['precision'] * 100:.1f}%", 'gauge', '', ''),
+                     ('Recall', f"{ev['recall'] * 100:.1f}%", 'activity', '', ''),
+                     ('F1 score', f"{ev['f1']:.3f}", 'brain', '', ''),
+                     ('Test samples', ev['test_samples'], 'cpu', '', '')])
+    fnr = ev['false_negative'] / max(1, ev['false_negative'] + ev['true_positive'])
+    ui.html_table([{'metric': 'True positive', 'value': ev['true_positive']}, {'metric': 'True negative', 'value': ev['true_negative']},
+                   {'metric': 'False positive', 'value': ev['false_positive']}, {'metric': 'False negative', 'value': ev['false_negative']},
+                   {'metric': 'False-positive rate', 'value': f"{ev['false_positive_rate']:.3f}"},
+                   {'metric': 'False-negative rate', 'value': f'{fnr:.3f}'}],
+                  [('metric', 'Metric'), ('value', 'Measured value')])
 
 
 def render() -> None:
-    ui.page_header('Behavioral AI Lab', 'Isolation Forest anomaly detection on device telemetry (synthetic feature space).')
-    tabs = st.tabs(['Analyse telemetry', 'Model benchmark'])
-    with tabs[0]:
-        inference()
-    with tabs[1]:
-        benchmark()
+    ui.page_header('Behavioral AI Lab', 'Isolation Forest identifies unusual numeric patterns in synthetic device telemetry; '
+                   'the score is not an attack probability.')
+    left, right = ui.two_col()
+    with left:
+        with ui.panel('Single-sample inference', 'beh-infer'):
+            inference()
+    with right:
+        with ui.panel('Held-out synthetic evaluation', 'beh-eval'):
+            evaluation()

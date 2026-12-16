@@ -4,6 +4,8 @@ Every scenario runs the backend's controlled simulation (POST /simulations/{scen
 recorded as simulated, never as observed traffic. Public visitors run them as previews: the real backend code runs, but
 nothing is saved.
 """
+import json
+
 import altair as alt
 import pandas as pd
 import streamlit as st
@@ -53,136 +55,194 @@ def run(scenario: str, device_id: str | None) -> dict | None:
 
 
 def result_card(res: dict) -> None:
-    saved = 'Preview: nothing saved' if ui.read_only() else 'Simulated events recorded'
-    st.success(f"Simulation completed · scenario {res['scenario']} · device {res['device_id']} · {saved}")
+    """React ResultCard."""
+    saved = 'Preview: nothing saved' if ui.read_only() else 'Simulated events persisted'
+    ui.result_header('Simulation completed', f"Scenario: {res['scenario']} · Device {res['device_id']} · {saved}")
     b, a = res['before'], res['after']
-    ui.metric_cards([('Risk before', '—' if b['risk_score'] is None else b['risk_score'], 'gauge', '', b.get('risk_category') or ''),
-                     ('Risk after', a['risk_score'], 'alert', 'red', a['risk_category']),
-                     ('Trust after', a['trust_score'], 'shield', 'green', 'Risk engine'),
-                     ('Risk category', a['risk_category'], 'activity', '', 'After this scenario')])
-    st.markdown(ui.source_badge('simulation') + ui.source_badge('risk engine'), unsafe_allow_html=True)
-    left, right = st.columns(2, gap='medium')
-    with left, ui.panel('Scenario evidence', f"evidence-{res['scenario']}"):
-        st.json(res.get('results') or [], expanded=True)
-        new = [e for e in res.get('events', []) if e.get('simulated')][:6]
-        ui.html_table([{**e, 'created_at': ui.fmt_time(e['created_at'])} for e in new],
-                      [('title', 'Event'), ('category', 'Layer'), ('severity', 'Severity')], empty='No events.')
-    with right, ui.panel('Risk assessment explanation', f"risk-{res['scenario']}"):
-        st.json(res.get('risk_assessment') or {}, expanded=False)
+    ui.metric_cards([('Risk before', ui.num(b.get('risk_score')), 'gauge', '', ''),
+                     ('Risk after', ui.num(a.get('risk_score')), 'alert', 'red', ''),
+                     ('Trust after', ui.num(a.get('trust_score')), 'shield', 'green', ''),
+                     ('Risk category', a.get('risk_category') or '—', 'activity', '', '')])
+    with ui.panel('Scenario evidence', f"evidence-{res['scenario']}"):
+        ui.json_view(res.get('results') or [])
+    with ui.panel('Risk assessment explanation', f"risk-{res['scenario']}"):
+        ui.json_view(res.get('risk_assessment') or {})
     ui.preview_note()
 
 
-def scenario_runner(scenario: str, key: str) -> None:
-    _, name, desc, expected = BY_ID[scenario]
-    with ui.panel(f'Controlled scenario runner · {name[4:]}', f'runner-{key}'):
-        st.caption(f'{desc} Expected result: {expected}. Events are stored as simulated, not as observed traffic.')
-        device = ui.pick_device(f'{key}_device')
-        if st.button('Run simulation', type='primary', key=f'{key}_run'):
-            st.session_state[f'{key}_result'] = run(scenario, device['device_id'] if device else None)
+def scenario_page(title: str, subtitle: str, scenario: str, icon: str, key: str, eyebrow: str = 'DETECTION LAYER',
+                  first: bool = False) -> None:
+    """React ScenarioPage: its own heading, the controlled scenario runner banner, and the result card."""
+    ui.page_header(title, subtitle, eyebrow, bar=first)
+    left, right = ui.feature_banner(key, icon, 'Controlled scenario runner',
+                                    'Run a reproducible simulation through the backend, persist the event, and inspect evidence and '
+                                    'risk impact. Events are stored as simulated, not as observed traffic.')
+    with left:
+        device = ui.pick_device(f'{key}_device', label='Target device')
+    if right.button('Run simulation', type='primary', icon=':material/play_arrow:', key=f'{key}_run', width='stretch'):
+        st.session_state[f'{key}_result'] = run(scenario, device['device_id'] if device else None)
     res = st.session_state.get(f'{key}_result')
     if res:
         result_card(res)
 
 
-def recorded(category: str) -> None:
-    data = ui.call(api.get, '/events', params={'category': category}, quiet=True) or {}
-    with ui.panel(f'Recorded {category.lower()} events', f'recorded-{category}'):
-        ui.html_table([{'time': ui.fmt_time(e['created_at']), 'device_id': e['device_id'], 'title': e['title'], 'severity': e['severity'],
-                        'source': (e.get('evidence') or {}).get('source') or ('simulation' if e['simulated'] else 'application')}
-                       for e in data.get('items', [])],
-                      [('time', 'Time'), ('device_id', 'Device'), ('title', 'Event'), ('severity', 'Severity'), ('source', 'Source')],
-                      empty='None recorded yet.')
-
-
 def render_credentials() -> None:
-    ui.page_header('Credential monitoring', 'Identify repeated failed authentication and replay-like patterns.')
-    settings = ui.call(api.get, '/settings', quiet=True) or {}
-    rule = settings.get('credentials') or {}
-    ui.note('In-app signature rejections on <b>Device Authentication</b> are counted per device; reaching the configured '
-            f"threshold (<b>{rule.get('failed_attempts', '?')}</b> failures within <b>{rule.get('window_minutes', '?')}</b> minutes) "
-            'raises a credential-misuse event and incident. The scenario below simulates that pattern.')
-    scenario_runner('credential-misuse', 'cred')
-    recorded('Credential misuse')
+    scenario_page('Credential Monitoring', 'Identify repeated failed authentication and replay-like patterns.', 'credential-misuse',
+                  'key', 'cred', first=True)
 
 
 def render_firmware() -> None:
     ui.page_header('Firmware integrity', 'SHA-256 digest comparison and downgrade-policy simulation. Uploaded firmware is never executed.')
-    settings = ui.call(api.get, '/settings', quiet=True) or {}
-    ui.note('Hashes detect changes only when compared with a trusted expected digest. A hash alone does not establish '
-            f"authenticity. Minimum permitted firmware version: <b>{settings.get('minimum_firmware_version', '?')}</b>.")
-    scenario_runner('tampered-firmware', 'fw_tamper')
-    scenario_runner('firmware-downgrade', 'fw_down')
-    recorded('Firmware integrity')
+    st.markdown(f'<div class="ms-note">{ui.icon("lock")}<span>Hashes detect changes only when compared with a trusted expected digest. '
+                'A hash alone does not establish authenticity.</span></div>', unsafe_allow_html=True)
+    scenario_page('Tampered firmware simulation', 'Generate a digest mismatch event against synthetic trusted metadata.',
+                  'tampered-firmware', 'file', 'fw_tamper')
+    scenario_page('Rollback protection', 'Simulate an attempted version below the configured minimum policy.',
+                  'firmware-downgrade', 'shield', 'fw_down')
+
+
+LABELS = {'normal': 'Normal', 'invalid-signature': 'Invalid Signature', 'abnormal-behavior': 'Abnormal Behavior',
+          'suspicious-communication': 'Suspicious Communication', 'credential-misuse': 'Credential Misuse',
+          'tampered-firmware': 'Tampered Firmware', 'firmware-downgrade': 'Firmware Downgrade', 'combined': 'Combined Incident'}
+DEMO_CSS = """<style>
+.st-key-scenlist [role="radiogroup"]{gap:7px;width:100%}
+.st-key-scenlist [role="radiogroup"] > div{width:100%}
+.st-key-scenlist [data-testid="stRadioOption"]{display:flex;width:100%;border:1px solid #233348;border-radius:8px;
+ padding:12px 14px;background:#101a29;margin:0;cursor:pointer}
+.st-key-scenlist [data-testid="stRadioOption"]:hover,.st-key-scenlist [data-testid="stRadioOption"]:has(input:checked){border-color:#39858b;background:#112633}
+.st-key-scenlist [data-testid="stRadioOption"] > div > div:first-child{display:none}
+.st-key-scenlist [data-testid="stRadioOption"] p{font-size:11.5px;color:#8192aa;line-height:1.45;margin:0}
+.st-key-scenlist [data-testid="stRadioOption"] strong{display:block;font-size:12.5px;color:#e3ebf6;margin-bottom:3px}
+.st-key-scenlist [data-testid="stRadioOption"] code{font:600 12px 'Space Grotesk',sans-serif;color:#62d7dc;background:#183440;border-radius:6px;
+ padding:8px 8px;margin-right:12px;float:left}
+.st-key-scendetail{background:#101c2b;border:1px solid #2b4054;border-radius:10px;padding:20px!important}
+.ms-scen-detail h2{font:600 20px 'Space Grotesk',sans-serif!important;margin:0 0 10px!important;padding:0!important;color:#e7edf7}
+.ms-scen-detail p{font-size:12.5px;color:#92a3b9;line-height:1.6}
+.ms-mini{border-top:1px solid #2b3c50;margin-top:6px;padding-top:12px;font-size:12px;color:#b5c2d4}
+.ms-mini>b{display:flex;gap:7px;align-items:center;color:#73dcb5}.ms-mini p{margin:8px 0}
+</style>"""
 
 
 def render_demo_lab() -> None:
-    ui.page_header('Guided demo lab', 'Execute eight reproducible security scenarios and compare their risk scores.')
-    with ui.panel('Demonstration walkthrough', 'walkthrough'):
-        st.caption('A suggested order for presenting the whole project. Each step opens the page.')
+    """React Demo page."""
+    ui.page_header('Guided demo lab', 'Execute eight reproducible security scenarios and compare their recorded risk scores.')
+    st.markdown(DEMO_CSS, unsafe_allow_html=True)
+    history = st.session_state.setdefault('demo_history', [])
+    left, right = st.columns([1.25, 0.75], gap='medium')
+    with left, st.container(key='scenlist'):
+        active = st.radio('Scenario', [x[0] for x in SCENARIOS], index=7, key='demo_active', label_visibility='collapsed',
+                          format_func=lambda sid: f"`{[x[0] for x in SCENARIOS].index(sid) + 1:02d}` **{BY_ID[sid][1]}** {BY_ID[sid][2]}")
+    with right, st.container(key='scendetail'):
+        st.markdown(f'<div class="ms-scen-detail"><div class="ms-eyebrow">SELECTED SCENARIO</div><h2>{ui.html.escape(BY_ID[active][1])}</h2>'
+                    f'<p>{ui.html.escape(BY_ID[active][2])}</p></div>', unsafe_allow_html=True)
+        device = ui.pick_device('demo_device', label='Target device')
+        st.markdown(ui.status_pills(['Simulated', 'API executed', 'Preview, not saved' if ui.read_only() else 'Persisted evidence']),
+                    unsafe_allow_html=True)
+        if st.button('Execute scenario', type='primary', icon=':material/play_arrow:', key='demo_run', width='stretch'):
+            res = run(active, device['device_id'] if device else None)
+            if res:
+                st.session_state['demo_result'] = res
+                b, a = float(res['before'].get('risk_score') or 0), float(res['after'].get('risk_score') or 0)
+                history.insert(0, {'scenario': active, 'name': BY_ID[active][1], 'label': LABELS[active], 'device_id': res['device_id'] or '—',
+                                   'before': ui.num(b), 'after': ui.num(a), 'change': round(a - b, 2),
+                                   'category': res['after'].get('risk_category') or 'Unknown'})
+        res = st.session_state.get('demo_result')
+        if res and res['scenario'] == active:
+            b, a = res['before'], res['after']
+            st.markdown(f'<div class="ms-mini"><b>{ui.icon("check-circle", 16)} Simulation completed</b>'
+                        f'<p>Risk score: {ui.num(b.get("risk_score"))} → {ui.num(a.get("risk_score"))}</p>'
+                        f'<p>Trust score: {ui.num(a.get("trust_score"))} · {ui.html.escape(a.get("risk_category") or "Unknown")} risk</p></div>',
+                        unsafe_allow_html=True)
+
+    with ui.panel('Simulation history', 'demo-history'):
+        if st.button('Clear history', disabled=not history, key='demo_clear'):
+            history.clear()
+            st.rerun()
+        ui.muted('Results from scenarios executed during this browser session. History clears when you refresh the page.')
+        latest = history[0] if history else None
+        ui.metric_cards([('Simulations completed', len(history), 'activity', '', ''),
+                         ('Latest risk score', latest['after'] if latest else '—', 'gauge', '', ''),
+                         ('Latest risk change', (f"{'+' if latest['change'] > 0 else ''}{ui.num(latest['change'])}" if latest else '—'),
+                          'activity', '', ''),
+                         ('Latest risk category', latest['category'] if latest else '—', 'shield', '', '')])
+        if history:
+            df = pd.DataFrame([{'run': f"{len(history) - i}. {h['label']}", 'Risk before': float(h['before']), 'Risk after': float(h['after'])}
+                               for i, h in enumerate(history)][::-1])
+            long = df.melt('run', ['Risk before', 'Risk after'], var_name='series', value_name='risk')
+            st.altair_chart(alt.Chart(long).mark_bar(cornerRadiusTopLeft=5, cornerRadiusTopRight=5).encode(
+                x=alt.X('run:N', sort=list(df['run']), title=None, axis=alt.Axis(labelAngle=0)), xOffset='series:N',
+                y=alt.Y('risk:Q', title='Risk score', scale=alt.Scale(domain=[0, 100]), axis=alt.Axis(values=[0, 20, 40, 60, 80, 100], gridDash=[4, 4])),
+                color=alt.Color('series:N', scale=alt.Scale(domain=['Risk before', 'Risk after'], range=['#60A5FA', '#22D3EE']),
+                                legend=alt.Legend(orient='bottom', title=None)),
+                tooltip=['run', 'series', 'risk']).properties(height=300), width='stretch')
+        else:
+            st.markdown('<div class="ms-empty">Run a scenario to generate your first risk comparison graph and table.</div>', unsafe_allow_html=True)
+
+    with ui.panel('Scenario comparison table', 'demo-table'):
+        ui.html_table([{**h, 'change': f"<b>{'+' if h['change'] > 0 else ''}{ui.num(h['change'])}</b>"} for h in history],
+                      [('name', 'Scenario'), ('device_id', 'Device ID'), ('before', 'Risk before'), ('after', 'Risk after'),
+                       ('change', 'Risk change'), ('category', 'Final risk category')],
+                      empty='No simulation results yet. Select a scenario and execute it first.', html_cols=('change',))
+    res = st.session_state.get('demo_result')
+    if res:
+        result_card(res)
+    with st.expander('Demonstration walkthrough: a suggested order for presenting the whole project'):
         for i, (path, text) in enumerate(WALKTHROUGH, 1):
             c1, c2 = st.columns([0.32, 0.68], vertical_alignment='center')
             with c1:
                 ui.page_link(path, f'{i}. {ui.PAGE_REGISTRY[path].title}' if path in ui.PAGE_REGISTRY else None)
             c2.caption(text)
-    history = st.session_state.setdefault('demo_history', [])
-    left, right = st.columns([0.4, 0.6], gap='medium')
-    with left, ui.panel('Scenarios', 'scenario-list'):
-        active = st.radio('Scenario', [s[0] for s in SCENARIOS], format_func=lambda s: BY_ID[s][1], index=7, key='demo_active',
-                          label_visibility='collapsed')
-    with right, ui.panel(BY_ID[active][1], 'scenario-run'):
-        st.caption(BY_ID[active][2] + f' Expected result: {BY_ID[active][3]}.')
-        device = ui.pick_device('demo_device')
-        if st.button('Run scenario', type='primary', key='demo_run'):
-            res = run(active, device['device_id'] if device else None)
-            if res:
-                st.session_state['demo_result'] = res
-                b, a = res['before']['risk_score'] or 0, res['after']['risk_score'] or 0
-                history.insert(0, {'scenario': BY_ID[active][1], 'label': BY_ID[active][1][4:], 'device_id': res['device_id'],
-                                   'before': b, 'after': a, 'change': round(a - b, 2), 'category': res['after']['risk_category']})
-    res = st.session_state.get('demo_result')
-    if res:
-        result_card(res)
-    with ui.panel('Simulation history (this browser session)', 'history'):
-        if not history:
-            st.caption('Run a scenario to compare its risk scores here.')
-        else:
-            latest = history[0]
-            ui.metric_cards([('Simulations completed', len(history), 'activity', '', 'This session'),
-                             ('Latest risk score', latest['after'], 'gauge', '', latest['label']),
-                             ('Latest risk change', f"{latest['change']:+}", 'alert', 'red' if latest['change'] > 0 else 'green', ''),
-                             ('Latest risk category', latest['category'], 'shield', '', '')])
-            df = pd.DataFrame(history[::-1])
-            st.altair_chart(alt.Chart(df.reset_index()).mark_bar(cornerRadiusTopLeft=4, cornerRadiusTopRight=4).encode(
-                x=alt.X('index:O', title='Run', axis=alt.Axis(labelAngle=0)), y=alt.Y('after:Q', title='Risk score after'),
-                color=alt.Color('label:N', title='Scenario'), tooltip=['scenario', 'device_id', 'before', 'after', 'change', 'category']
-            ).properties(height=220), width='stretch')
-            ui.html_table(history, [('scenario', 'Scenario'), ('device_id', 'Device ID'), ('before', 'Risk before'), ('after', 'Risk after'),
-                                    ('change', 'Risk change'), ('category', 'Final risk category')])
+
+
+SIM_TABLE = [('normal', 'Normal device operation', 'No attack detected'),
+             ('invalid-signature', 'Invalid device signature', 'Authentication should be rejected'),
+             ('abnormal-behavior', 'Abnormal device behavior', 'Anomaly should be assessed'),
+             ('suspicious-communication', 'Suspicious communication', 'Communication risk should be assessed'),
+             ('credential-misuse', 'Credential misuse', 'Repeated authentication failures should be flagged'),
+             ('tampered-firmware', 'Tampered firmware', 'Firmware integrity issue should be flagged'),
+             ('firmware-downgrade', 'Firmware downgrade', 'Policy violation should be flagged'),
+             ('combined', 'Combined multilayer incident', 'Combined risk assessment should be produced')]
+STATUS_CLASS = {'Completed': 'low', 'Failed': 'high'}
 
 
 def render_simulation_table() -> None:
-    ui.page_header('Simulation table', 'Execute a scenario through the backend and record its returned risk results. Unrun rows are not test results.')
-    ui.note('<b>How to use:</b> select Run for a scenario. The table records returned API results only after the simulation '
-            'succeeds. A failed request is shown as Failed, not as a detection result.')
-    device = ui.pick_device('simtable_device')
-    rows = st.session_state.setdefault('simtable_rows', {})
-    c1, c2, c3 = st.columns([0.5, 0.25, 0.25], vertical_alignment='bottom')
-    pick = c1.selectbox('Scenario', [x[0] for x in SCENARIOS], format_func=lambda x: BY_ID[x][1], key='simtable_pick')
-    chosen = [pick] if c2.button('Run scenario', type='primary', key='simtable_run', width='stretch') else []
-    if c3.button('Run all eight', key='simtable_all', width='stretch'):
-        chosen = [x[0] for x in SCENARIOS]
-    for sid in chosen:
-        res = run(sid, device['device_id'] if device else None)
-        rows[sid] = ({'status': 'Completed' + (' (preview)' if ui.read_only() else ''), 'device_id': res['device_id'],
-                      'before': res['before']['risk_score'], 'after': res['after']['risk_score'],
-                      'category': res['after']['risk_category']} if res else {'status': 'Failed'})
+    """React SimulationTable."""
+    results = st.session_state.setdefault('simtable_rows', {})
+    rows = [{'id': sid, 'sid': sid, 'name': name, 'expected': expected, 'status': 'Not run', 'device_id': '—', 'before': '—',
+             'after': '—', 'category': '—', 'error': '', **results.get(sid, {})} for sid, name, expected in SIM_TABLE]
+    actions = ui.header_with_actions('Simulation table', 'Execute a scenario through the backend and record its returned risk results. '
+                                     'Unrun rows are not test results.', 1)
+    export = {'note': 'Only rows marked Completed contain actual API simulation results. Expected outcomes are test expectations, '
+                      'not measured results.', 'simulations': rows}
+    actions[0].download_button('Export table JSON', json.dumps(export, indent=2, default=str), 'medsecure-simulation-table.json',
+                               'application/json', icon=':material/download:', width='stretch')
+    ui.note('<b>How to use:</b> Select Run for a scenario. The table records returned API results only after the simulation succeeds. '
+            'A failed request is shown as Failed, not as a detection result. Scenario events are stored as simulated and are never '
+            'counted as observed dataset traffic.')
+    device = ui.pick_device('simtable_device', label='Target device for scenarios')
     with ui.panel('Simulation scenarios', 'simtable'):
-        ui.html_table([{'sid': sid, 'name': name[4:], 'expected': expected, **{'status': 'Not run', 'device_id': '—', 'before': '—',
-                        'after': '—', 'category': '—'}, **rows.get(sid, {})} for sid, name, _, expected in SCENARIOS],
-                      [('sid', 'Scenario ID'), ('name', 'Scenario'), ('expected', 'Expected result'), ('status', 'Execution status'),
-                       ('device_id', 'Device'), ('before', 'Risk before'), ('after', 'Risk after'), ('category', 'Final risk category')])
-    with ui.panel('Reading the results', 'reading'):
-        st.markdown('- **Expected result** describes the intended test outcome; it is not proof that detection succeeded.\n'
-                    '- **Completed** means the backend returned a response. Review the risk values and category to interpret it.\n'
-                    '- **Failed** means the request did not complete successfully.')
-    ui.preview_note()
+        if st.button('Reset table', icon=':material/refresh:', key='simtable_reset'):
+            results.clear()
+            st.rerun()
+        shown = [{**r, 'status': f"<span class='ms-pill ms-sev-{STATUS_CLASS.get(r['status'], 'none')}'>{r['status']}</span>"} for r in rows]
+        clicked = ui.row_table('simtable', shown, [('sid', 'Scenario ID'), ('name', 'Scenario'), ('expected', 'Expected result'),
+                                                   ('status', 'Execution status'), ('device_id', 'Device'), ('before', 'Risk before'),
+                                                   ('after', 'Risk after'), ('category', 'Final risk category')],
+                               [1.5, 1.8, 2.4, 1.1, 1.4, 0.8, 0.8, 1.1], 'Run', html_cols=('status',), action_icon=':material/play_arrow:')
+        if clicked:
+            res = run(clicked, device['device_id'] if device else None)
+            results[clicked] = ({'status': 'Completed', 'device_id': res['device_id'] or '—', 'before': ui.num(res['before'].get('risk_score')),
+                                 'after': ui.num(res['after'].get('risk_score')), 'category': res['after'].get('risk_category') or 'Unknown'}
+                                if res else {'status': 'Failed', 'error': 'Simulation request failed'})
+            st.rerun()
+        errors = [f"{r['name']}: {r['error']}" for r in rows if r.get('error')]
+        if errors:
+            st.error(' · '.join(errors))
+        if ui.read_only() and results:
+            ui.preview_note()
+    with ui.panel('Reading the results', 'simtable-reading'):
+        st.markdown('<ul class="ms-doc-list"><li><b>Expected result</b> describes the intended test outcome; it is not proof that detection '
+                    'succeeded.</li><li><b>Completed</b> means the backend returned a response. Review the risk values and category to '
+                    'interpret the result.</li><li><b>Failed</b> means the request did not complete successfully; check that the backend is '
+                    'running and the user is authenticated.</li><li>This is a synthetic academic prototype. These scenarios do not establish '
+                    'real-world clinical or security effectiveness.</li></ul>', unsafe_allow_html=True)

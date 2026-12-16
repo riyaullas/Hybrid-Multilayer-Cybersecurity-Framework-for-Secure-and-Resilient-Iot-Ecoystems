@@ -22,20 +22,19 @@ VIEWS = ['overview:render', 'devices:render', 'authentication:render', 'behaviou
          'scenarios:render_demo_lab', 'scenarios:render_simulation_table', 'research:render_research', 'research:render_comparison',
          'incidents:render_audit', 'project:render_settings', 'project:render_about', 'incidents:render']
 # Actions that change saved records: never offered to visitors (the backend refuses them too).
-SAVED_WRITE_ACTIONS = {'Register device', 'Generate challenge', 'Sign challenge (simulated device)', 'Verify signature', 'Save',
-                       'Create account'}
+SAVED_WRITE_ACTIONS = {'Register device', 'Create device', 'Generate challenge', 'Simulate sign', 'Verify signature', 'Create account'}
 # Demonstrations visitors can run: the real backend code runs as a preview and nothing is saved.
-# Each step is a button label, or key:<widget key> for buttons whose label repeats.
+# Each step is a button label (the first button with that label), or key:<widget key>.
 PREVIEWS = {
     'authentication:render': ['Run authentication'],
-    'communication:render': ['Analyse communication', 'Run simulated scenario'],
-    'network_ai:render_model': ['Predict all held-out flows', 'Predict this record', 'Load attack flow', 'Classify flow'],
+    'communication:render': ['Analyse device communication', 'key:comm_sim_run'],
+    'network_ai:render_model': ['Predict all held-out flows for this device', 'Predict', 'key:cic_load_Attack', 'Analyze network traffic'],
     'image_detection:render': ['Use the attack sample', 'Classify image'],
-    'behaviour:render': ['key:beh_preset_Abnormal (the Guided Demo Lab scenario C values)', 'Run Isolation Forest'],
-    'incidents:render_risk': ['Recalculate risk'],
+    'behaviour:render': ['Analyze telemetry'],
+    'incidents:render_risk': ['Recalculate'],
     'scenarios:render_credentials': ['Run simulation'],
-    'scenarios:render_demo_lab': ['Run scenario'],
-    'scenarios:render_simulation_table': ['key:simtable_run'],
+    'scenarios:render_demo_lab': ['Execute scenario'],
+    'scenarios:render_simulation_table': ['key:simtable-combined'],
 }
 
 SCRIPT = r'''
@@ -69,11 +68,6 @@ for v in views:
     info = {'exceptions': [e.value for e in p.exception], 'errors': [e.value for e in p.error], 'buttons': [b.label for b in p.button],
             'uploaders': len(p.get('file_uploader')), 'metrics': [str(m.value) for m in p.metric], 'tables': len(p.dataframe),
             'info': [str(i.value) for i in p.info], 'text': ' '.join(str(m.value) for m in p.markdown)}
-    if v == 'behaviour:render':
-        next(b for b in p.button if b.label == 'Run benchmark').click().run()
-        info['benchmark_metrics'] = [m.label for m in p.metric]
-    if v in ('incidents:render', 'incidents:render_audit'):
-        info['audit_columns'] = list(p.dataframe[-1].value.columns)
     steps = []
     for step in previews.get(v, []):
         if step.startswith('key:'):
@@ -141,7 +135,7 @@ def test_sections_show_real_dataset_results_recorded_at_start_up(public_app):
     overview = pages['overview:render']['text']
     assert '84:3a:4b:0f:5b:94' in overview and 'b8:ca:3a:cf:0b:87' in overview  # the two real dataset devices
     assert 'Held-out flows' in overview  # recorded held-out predictions
-    assert pages['behaviour:render']['benchmark_metrics'][:3] == ['Precision', 'Recall', 'F1']
+    assert 'Held-out synthetic evaluation' in pages['behaviour:render']['text'] and 'Precision' in pages['behaviour:render']['text']
     assert '16,318' in pages['traffic_analysis:render']['text']  # every row of datasets/my_data.csv
     comparison = pages['research:render_comparison']['text']
     assert '93.93%' in comparison and '69.30%' in comparison  # stored Random Forest vs SVM results
@@ -151,8 +145,9 @@ def test_sections_show_real_dataset_results_recorded_at_start_up(public_app):
 
 def test_browsing_and_previews_change_nothing_and_the_audit_view_is_redacted(public_app):
     assert public_app['counts_unchanged']
-    for view in ('incidents:render', 'incidents:render_audit'):
-        assert public_app['pages'][view]['audit_columns'] == ['id', 'time', 'action', 'resource', 'outcome']
+    audit = public_app['pages']['incidents:render_audit']['text']
+    assert 'Public view: account names, sign-in records and request details are hidden.' in audit
+    assert 'demo_owner' not in audit and 'public_viewer' not in audit and 'device.register' in audit
 
 
 def test_sidebar_lists_every_section_in_the_original_order(public_app):

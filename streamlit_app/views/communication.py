@@ -1,76 +1,52 @@
-"""Communication Security: dataset-derived indicators per device, plus a clearly labelled simulation."""
+"""Communication Security, laid out as the React page (frontend/src/App.tsx, Communication and DatasetCommunication):
+the dataset communication analysis panel, then the communication scenario runner."""
 import streamlit as st
 
 import api
 import ui
+from views import scenarios
 
 
 def dataset_analysis() -> None:
-    st.subheader('Dataset communication analysis')
-    ui.note('Rule-based indicators computed by the backend from the selected device\'s own flows in my_data.csv '
-            '(jitter, packet loss, and whether this device\'s IP address appears with a different MAC address). '
-            'Dataset attack labels are <b>not</b> used by these rules. The result is recorded as a <b>dataset</b> event and updates the risk score.')
-    device = ui.pick_device('comm_device', only_linked=True)
-    if not device:
-        return
-    if st.button('Analyse communication', type='primary'):
-        st.session_state['comm_result'] = ui.call(api.post, f"/devices/{device['device_id']}/communication-analysis")
-    res = st.session_state.get('comm_result')
-    if not res or res['device_id'] != device['device_id']:  # until run: the latest recorded analysis
-        e = ui.latest_event(device['device_id'], 'Communication', require='roles')
-        if not e:
-            st.info('No communication analysis has been recorded for this device yet.')
+    with ui.panel('Dataset communication analysis (observed records)', 'comm-dataset'):
+        ui.muted("Rule-based indicators computed from the selected device's own flows in my_data.csv, using the configured jitter and "
+                 "packet-loss thresholds. Dataset attack labels are not used. Results feed the risk engine's communication layer.")
+        device = ui.pick_device('comm_device', only_linked=True, label='Dataset-linked device')
+        if not device:
             return
-        st.caption(f"Latest recorded analysis ({ui.fmt_time(e['created_at'])}). Select Analyse communication to run it again.")
-        res = {**e['evidence'], 'event_id': e['id'], 'device_id': device['device_id'],
-               'risk': {'risk_score': device['risk_score'], 'risk_category': device['risk_category']}}
-    sev = res['severity']
-    m = st.columns(4)
-    m[0].metric('Severity', sev)
-    m[1].metric('Risk score', res['risk']['risk_score'])
-    m[2].metric('Risk category', res['risk']['risk_category'])
-    preview = ui.read_only() and res is st.session_state.get('comm_result')
-    m[3].metric('Event', 'not saved' if preview else f"#{res['event_id']}")
-    st.markdown(ui.severity_badge(sev) + ui.source_badge('dataset'), unsafe_allow_html=True)
-    rows = []
-    for r in res['roles'].values():
-        rows.append({'role': r['role_label'], 'flows': r['flows'],
-                     'median_jitter_ms': r['jitter_ms']['median'], 'p95_jitter_ms': r['jitter_ms']['p95'],
-                     'flows_jitter_above_threshold': r['jitter_ms']['flows_above_threshold'],
-                     'median_packet_loss_pct': r['packet_loss_pct']['median'],
-                     'flows_loss_above_threshold': r['packet_loss_pct']['flows_above_threshold'],
-                     'ip_seen_with_other_mac': r['identity_conflicts']['records'],
-                     'other_macs': ', '.join(r['identity_conflicts']['other_macs']),
-                     'indicators': '; '.join(r['indicators']) or 'none'})
-    ui.table(rows)
-    st.caption(f"Thresholds: jitter {res['thresholds']['jitter_ms']} ms, packet loss {res['thresholds']['packet_loss_pct']} %. "
-               f"Rule: {res['rule']} Not available in the dataset: " + ', '.join(f'{k} ({v})' for k, v in res['unavailable'].items()) + '.')
-    if res is st.session_state.get('comm_result'):
+        if st.button('Analyse device communication', type='primary', icon=':material/sensors:'):
+            st.session_state['comm_result'] = ui.call(api.post, f"/devices/{device['device_id']}/communication-analysis")
+        res = st.session_state.get('comm_result')
+        if not res or res['device_id'] != device['device_id']:
+            return
+        risk = res.get('risk') or {}
+        ui.metric_cards([('Severity', res['severity'], 'alert', '', res['rule']),
+                         ('Jitter threshold', f"{ui.num(res['thresholds']['jitter_ms'])} ms", 'activity', '', 'From settings'),
+                         ('Packet-loss threshold', f"{ui.num(res['thresholds']['packet_loss_pct'])}%", 'wifi', '', 'From settings'),
+                         ('Risk after', ui.num(risk.get('risk_score')), 'gauge', '', risk.get('risk_category') or '')])
+        rows = []
+        for r in res['roles'].values():
+            j, p, c = r['jitter_ms'], r['packet_loss_pct'], r['identity_conflicts']
+            rows.append({'role': r['role_label'], 'flows': f"{r['flows']:,}",
+                         'jitter': f"{ui.num(j['median'])} / {ui.num(j['p95'])} ({j['column']})",
+                         'jitter_over': f"{j['flows_above_threshold']:,}",
+                         'loss': f"{ui.num(p['median'])} / {ui.num(p['p95'])} ({p['column']})",
+                         'loss_over': f"{p['flows_above_threshold']:,}",
+                         'conflicts': f"{c['records']:,} from {', '.join(c['other_macs'])}" if c['records'] else 'None',
+                         'indicators': '; '.join(r['indicators']) or 'None'})
+        ui.html_table(rows, [('role', 'Role'), ('flows', 'Flows'), ('jitter', 'Jitter median / p95 (ms)'),
+                             ('jitter_over', 'Flows over jitter threshold'), ('loss', 'Loss median / p95 (%)'),
+                             ('loss_over', 'Flows over loss threshold'), ('conflicts', 'Same IP, other MAC'), ('indicators', 'Indicators')])
+        u = res.get('unavailable') or {}
+        ui.muted(f"Not available in the dataset: latency ({u.get('latency_ms', '—')}), reconnections ({u.get('reconnects', '—')}). "
+                 'Indicators are not proof of interception.')
+        st.markdown(ui.source_badge('dataset'), unsafe_allow_html=True)
         ui.preview_note()
-    if sev == 'High':
-        st.warning('Identity conflict found: an incident "Device IP observed with another MAC address" is open for this device '
-                   '(created once; repeated analyses do not duplicate it). This is consistent with spoofing, not proof of it.')
-
-
-def simulation() -> None:
-    st.subheader('Simulation: suspicious communication scenario')
-    ui.note('<b>Simulation.</b> Injects a synthetic latency / jitter / packet-loss / reconnection pattern for the chosen device. '
-            'Use it to demonstrate how the risk engine reacts; it is not observed traffic.')
-    device = ui.pick_device('comm_sim_device')
-    if device and st.button('Run simulated scenario'):
-        res = ui.call(api.post, '/simulations/suspicious-communication', json={'device_id': device['device_id']})
-        if res:
-            st.markdown(ui.source_badge('simulation'), unsafe_allow_html=True)
-            b, a = res['before'], res['after']
-            m = st.columns(2)
-            m[0].metric('Risk score', a['risk_score'], delta=None if b['risk_score'] is None else round(a['risk_score'] - b['risk_score'], 2), delta_color='inverse')
-            m[1].metric('Risk category', a['risk_category'])
-            st.json(res['results'][0], expanded=False)
-            ui.preview_note()
 
 
 def render() -> None:
-    ui.page_header('Communication security', 'Man-in-the-middle and spoofing indicators from dataset flows, with a separate simulation.')
+    ui.page_header('Communication security', 'Device-level indicators from observed dataset flows, plus the controlled simulation scenario.')
     dataset_analysis()
-    st.divider()
-    simulation()
+    scenarios.scenario_page('Communication scenario simulation',
+                            'Rule-based analysis of simulated latency, jitter, packet loss, and reconnection patterns.',
+                            'suspicious-communication', 'wifi', 'comm_sim')
