@@ -11,8 +11,9 @@ import streamlit as st
 
 # Load this app's own modules fresh on every run. After a push, Streamlit Community Cloud re-runs this script but keeps
 # modules imported by the previous version, so a new page could otherwise meet an old ui.py. These modules hold only
-# constants. embedded_backend is kept: it owns the running backend thread.
-for _name in [n for n in sys.modules if n in ('api', 'ui', 'views') or n.startswith('views.')]:
+# constants; the embedded backend's state lives in the environment and Streamlit's resource cache, and it restarts
+# itself when the backend code changes.
+for _name in [n for n in sys.modules if n in ('api', 'ui', 'views', 'embedded_backend') or n.startswith('views.')]:
     del sys.modules[_name]
 
 import api  # noqa: E402

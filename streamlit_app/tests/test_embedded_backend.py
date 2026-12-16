@@ -70,3 +70,44 @@ def test_changed_admin_password_needs_the_reset_switch_and_keeps_existing_data(t
         assert con.execute("select count(*) from users where role='administrator'").fetchone()[0] == 1
         actions = [a for (a,) in con.execute('select action from audit_logs order by id')]
     assert actions[0] == 'user.bootstrap_admin' and 'user.admin_password_reset' in actions  # earlier records preserved
+
+
+RESTART_SCRIPT = r'''
+import json, os, sys, threading
+import requests, streamlit as st
+from streamlit.testing.v1 import AppTest
+app, user, password = sys.argv[1:4]
+def run():
+    at = AppTest.from_file(app, default_timeout=300).run()
+    assert not at.exception, [e.value for e in at.exception]
+    return os.environ['BACKEND_URL']
+def login(url):
+    return requests.post(url + '/api/v1/auth/login', json={'username': user, 'password': password}, timeout=30).status_code
+first = run()
+same = run()  # an ordinary rerun reuses the running backend
+# A push changed the backend code while the process kept running (as on Streamlit Community Cloud).
+os.environ['MEDSECURE_EMBEDDED_CODE'] = 'code from before the push'
+st.cache_resource.clear()
+second = run()
+try:
+    old_alive = requests.get(first + '/health', timeout=3).ok
+except requests.RequestException:
+    old_alive = False
+print(json.dumps({'first': first, 'same': same, 'second': second, 'old_alive': old_alive, 'login': login(second),
+                  'threads': sum(t.name == 'medsecure-backend' and t.is_alive() for t in threading.enumerate())}))
+'''
+
+
+def test_backend_restarts_with_updated_code_and_keeps_its_data(tmp_path):
+    password = secrets.token_urlsafe(18)
+    env = {k: v for k, v in os.environ.items() if k not in ('BACKEND_URL', 'JWT_SECRET', 'FRONTEND_PROXY_KEY', 'DATABASE_URL', 'DEVICE_KEY_DIR',
+                                                         'DEPLOYMENT_MODE', 'ADMIN_PASSWORD_RESET', 'MEDSECURE_EMBEDDED_URL', 'MEDSECURE_EMBEDDED_CODE')}
+    env.update({'MEDSECURE_DATA_DIR': str(tmp_path / 'data'), 'BOOTSTRAP_ADMIN_USERNAME': 'cloud_admin', 'BOOTSTRAP_ADMIN_PASSWORD': password})
+    r = subprocess.run([sys.executable, '-c', RESTART_SCRIPT, str(APP_DIR / 'streamlit_app.py'), 'cloud_admin', password],
+                       cwd=tmp_path, env=env, capture_output=True, text=True, timeout=900)
+    assert r.returncode == 0, r.stderr[-3000:]
+    out = json.loads(r.stdout.strip().splitlines()[-1])
+    assert out['same'] == out['first']  # unchanged code: the running backend is reused
+    assert out['second'] != out['first'] and not out['old_alive']  # changed code: the old server stopped, a new one started
+    assert out['threads'] == 1
+    assert out['login'] == 200  # same database: the administrator created at the first start still signs in
